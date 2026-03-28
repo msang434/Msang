@@ -1,0 +1,5 @@
+{
+  "name": "Công Cụ Tính Lương",
+  "description": "Ứng dụng tính toán lương tự động dựa trên số giờ làm việc và các loại phụ cấp.",
+  "requestFramePermissions": []
+}
