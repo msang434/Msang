@@ -4,8 +4,18 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Calculator, Clock, Moon, Sun, Calendar as CalendarIcon, DollarSign, Info, ChevronLeft, ChevronRight, CheckCircle2, XCircle, X } from 'lucide-react';
+import { Calculator, Clock, Moon, Sun, Calendar as CalendarIcon, DollarSign, Info, ChevronLeft, ChevronRight, CheckCircle2, XCircle, X, RotateCcw, Save, Trash2, AlertTriangle, Bell, Palette } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  Tooltip, 
+  ResponsiveContainer, 
+  Cell, 
+  CartesianGrid 
+} from 'recharts';
 import { 
   format, 
   startOfMonth, 
@@ -18,17 +28,30 @@ import {
   addMonths,
   subMonths,
   isSameMonth,
-  parseISO
+  parseISO,
+  getDate,
+  setDate,
+  isAfter,
+  isBefore
 } from 'date-fns';
 import { vi } from 'date-fns/locale';
 
-const RATES = {
-  hanh_chinh: 28846,
-  phu_cap_dem: 37500,
-  tang_ca: 43269,
-  tang_ca_ngay_them: 60577,
-  tang_ca_dem: 57692,
-  tang_ca_cn: 77884, // 270%
+const getPayrollMonth = (date: Date) => {
+  const day = getDate(date);
+  if (day >= 26) {
+    return addMonths(startOfMonth(date), 1);
+  }
+  return startOfMonth(date);
+};
+
+const getPayrollMonthStr = (date: Date) => {
+  return format(getPayrollMonth(date), 'yyyy-MM');
+};
+
+const getPayrollRange = (payrollMonth: Date) => {
+  const end = setDate(payrollMonth, 25);
+  const start = setDate(subMonths(payrollMonth, 1), 26);
+  return { start, end };
 };
 
 const FIXED_ALLOWANCE = 56000;
@@ -64,13 +87,187 @@ export default function App() {
   const [modalStep, setModalStep] = useState<'choice' | 'hours'>('choice');
   
   const [allowanceAmount, setAllowanceAmount] = useState('56000');
-  const [includeAllowance, setIncludeAllowance] = useState(false);
+  const [basicSalary, setBasicSalary] = useState(() => {
+    const saved = localStorage.getItem('basicSalary');
+    return saved || '6000000';
+  });
+  
+  const [presets, setPresets] = useState(() => {
+    const saved = localStorage.getItem('presets_v2');
+    if (saved) return JSON.parse(saved);
+    return {
+      'day_9h': { label: '9h', hours: { h_hc: '8' } },
+      'day_11.5h': { label: '11.5h', hours: { h_hc: '8', h_tc: '2.5' } },
+      'night_9h': { label: '9h', hours: { h_hc: '2', h_pcd: '6' } },
+      'night_11.5h': { label: '11.5h', hours: { h_hc: '2', h_pcd: '6', h_tc: '1.5', h_tcd: '1' } },
+      'sun_9h': { label: '9h', hours: { h_tcd: '3.5', h_300: '4.5' } },
+      'sun_11.5h': { label: '11.5h', hours: { h_tcd: '3.5', h_300: '7' } },
+    };
+  });
+
+  const [isEditPresetModalOpen, setIsEditPresetModalOpen] = useState(false);
+  const [editingPresetKey, setEditingPresetKey] = useState<string | null>(null);
+  const [tempPreset, setTempPreset] = useState<{ label: string; hours: Partial<HoursState> }>({ label: '', hours: {} });
+
   const [isDarkMode, setIsDarkMode] = useState(() => 
     typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)').matches : false
   );
+  const [themeColor, setThemeColor] = useState<'blue' | 'green' | 'purple' | 'rose' | 'amber'>(() => {
+    const saved = localStorage.getItem('themeColor');
+    return (saved as any) || 'blue';
+  });
+
+  useEffect(() => {
+    localStorage.setItem('themeColor', themeColor);
+  }, [themeColor]);
+
+  const themeClasses = {
+    blue: {
+      primary: 'text-blue-600',
+      bg: 'bg-blue-600',
+      hover: 'hover:bg-blue-700',
+      shadow: 'shadow-blue-200',
+      border: 'border-blue-100',
+      lightBg: 'bg-blue-50',
+      darkBg: 'bg-blue-900/20',
+      darkBorder: 'border-blue-800/30',
+      accent: 'text-blue-500',
+      badge: 'bg-blue-100 text-blue-600',
+      darkBadge: 'bg-blue-900/40 text-blue-400',
+      ring: 'focus:ring-blue-500/50',
+      chart: ['#2563eb', '#3b82f6', '#60a5fa', '#93c5fd'],
+      secondary: 'bg-indigo-600',
+      muted: 'bg-blue-400'
+    },
+    green: {
+      primary: 'text-emerald-600',
+      bg: 'bg-emerald-600',
+      hover: 'hover:bg-emerald-700',
+      shadow: 'shadow-emerald-200',
+      border: 'border-emerald-100',
+      lightBg: 'bg-emerald-50',
+      darkBg: 'bg-emerald-900/20',
+      darkBorder: 'border-emerald-800/30',
+      accent: 'text-emerald-500',
+      badge: 'bg-emerald-100 text-emerald-600',
+      darkBadge: 'bg-emerald-900/40 text-emerald-400',
+      ring: 'focus:ring-emerald-500/50',
+      chart: ['#059669', '#10b981', '#34d399', '#6ee7b7'],
+      secondary: 'bg-teal-600',
+      muted: 'bg-emerald-400'
+    },
+    purple: {
+      primary: 'text-purple-600',
+      bg: 'bg-purple-600',
+      hover: 'hover:bg-purple-700',
+      shadow: 'shadow-purple-200',
+      border: 'border-purple-100',
+      lightBg: 'bg-purple-50',
+      darkBg: 'bg-purple-900/20',
+      darkBorder: 'border-purple-800/30',
+      accent: 'text-purple-500',
+      badge: 'bg-purple-100 text-purple-600',
+      darkBadge: 'bg-purple-900/40 text-purple-400',
+      ring: 'focus:ring-purple-500/50',
+      chart: ['#7c3aed', '#8b5cf6', '#a78bfa', '#c4b5fd'],
+      secondary: 'bg-violet-600',
+      muted: 'bg-purple-400'
+    },
+    rose: {
+      primary: 'text-rose-600',
+      bg: 'bg-rose-600',
+      hover: 'hover:bg-rose-700',
+      shadow: 'shadow-rose-200',
+      border: 'border-rose-100',
+      lightBg: 'bg-rose-50',
+      darkBg: 'bg-rose-900/20',
+      darkBorder: 'border-rose-800/30',
+      accent: 'text-rose-500',
+      badge: 'bg-rose-100 text-rose-600',
+      darkBadge: 'bg-rose-900/40 text-rose-400',
+      ring: 'focus:ring-rose-500/50',
+      chart: ['#e11d48', '#f43f5e', '#fb7185', '#fda4af'],
+      secondary: 'bg-pink-600',
+      muted: 'bg-rose-400'
+    },
+    amber: {
+      primary: 'text-amber-600',
+      bg: 'bg-amber-600',
+      hover: 'hover:bg-amber-700',
+      shadow: 'shadow-amber-200',
+      border: 'border-amber-100',
+      lightBg: 'bg-amber-50',
+      darkBg: 'bg-amber-900/20',
+      darkBorder: 'border-amber-800/30',
+      accent: 'text-amber-500',
+      badge: 'bg-amber-100 text-amber-600',
+      darkBadge: 'bg-amber-900/40 text-amber-400',
+      ring: 'focus:ring-amber-500/50',
+      chart: ['#d97706', '#f59e0b', '#fbbf24', '#fcd34d'],
+      secondary: 'bg-orange-600',
+      muted: 'bg-amber-400'
+    }
+  };
+
+  const currentTheme = themeClasses[themeColor];
   const [shift, setShift] = useState<'day' | 'night'>('night');
   
-  const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [currentMonth, setCurrentMonth] = useState(() => getPayrollMonth(new Date()));
+  const [savedMonths, setSavedMonths] = useState<string[]>(() => {
+    const saved = localStorage.getItem('savedMonths');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const [isCumulativeModalOpen, setIsCumulativeModalOpen] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isConfirmResetOpen, setIsConfirmResetOpen] = useState(false);
+  const [isSalaryModalOpen, setIsSalaryModalOpen] = useState(false);
+  const [isAllowanceModalOpen, setIsAllowanceModalOpen] = useState(false);
+  const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
+  const [resetAction, setResetAction] = useState<'all' | 'month' | null>(null);
+
+  const [notifications, setNotifications] = useState<{ id: string; type: 'info' | 'warning'; message: string; icon: React.ReactNode }[]>([]);
+
+  useEffect(() => {
+    const checkNotifications = () => {
+      const newNotifications = [];
+      const today = new Date();
+      const todayStr = format(today, 'yyyy-MM-dd');
+      
+      // Check if today's data is missing
+      if (!dailyData[todayStr]) {
+        newNotifications.push({
+          id: 'missing-hours',
+          type: 'info' as const,
+          message: 'Bạn chưa nhập giờ làm cho ngày hôm nay.',
+          icon: <Clock size={18} className="text-blue-500" />
+        });
+      }
+      
+      // Check if pay period is ending (23rd, 24th, 25th)
+      const dayOfMonth = getDate(today);
+      const payrollMonth = getPayrollMonth(today);
+      const payrollMonthStr = format(payrollMonth, 'yyyy-MM');
+      const isSaved = savedMonths.includes(payrollMonthStr);
+      
+      if (dayOfMonth >= 23 && dayOfMonth <= 25 && !isSaved) {
+        newNotifications.push({
+          id: 'save-month',
+          type: 'warning' as const,
+          message: `Kỳ lương sắp kết thúc. Hãy lưu dữ liệu tháng ${format(payrollMonth, 'MM/yyyy')} trước ngày 25.`,
+          icon: <AlertTriangle size={18} className="text-amber-500" />
+        });
+      }
+      
+      setNotifications(newNotifications);
+    };
+    
+    checkNotifications();
+  }, [dailyData, savedMonths]);
+
+  useEffect(() => {
+    localStorage.setItem('savedMonths', JSON.stringify(savedMonths));
+  }, [savedMonths]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -84,6 +281,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('dailyData', JSON.stringify(dailyData));
   }, [dailyData]);
+
+  useEffect(() => {
+    localStorage.setItem('basicSalary', basicSalary);
+  }, [basicSalary]);
+
+  useEffect(() => {
+    localStorage.setItem('presets_v2', JSON.stringify(presets));
+  }, [presets]);
 
   const currentDayData = selectedDate ? (dailyData[selectedDate] || EMPTY_HOURS) : EMPTY_HOURS;
 
@@ -134,19 +339,74 @@ export default function App() {
   const prevMonth = () => setCurrentMonth(subMonths(currentMonth, 1));
   const goToToday = () => setCurrentMonth(new Date());
 
+  const handleToggleSaveMonth = () => {
+    const monthStr = format(currentMonth, 'yyyy-MM');
+    if (savedMonths.includes(monthStr)) {
+      setSavedMonths(prev => prev.filter(m => m !== monthStr));
+    } else {
+      setSavedMonths(prev => [...prev, monthStr]);
+    }
+  };
+
+  const handleResetMonth = () => {
+    const { start, end } = payrollRange;
+    setDailyData(prev => {
+      const newData = { ...prev };
+      Object.keys(newData).forEach(dateStr => {
+        const d = parseISO(dateStr);
+        if ((isAfter(d, start) || isSameDay(d, start)) && (isBefore(d, end) || isSameDay(d, end))) {
+          delete newData[dateStr];
+        }
+      });
+      return newData;
+    });
+    setIsConfirmResetOpen(false);
+    setIsResetModalOpen(false);
+  };
+
+  const handleResetAll = () => {
+    setDailyData(prev => {
+      const newData = { ...prev };
+      Object.keys(newData).forEach(dateStr => {
+        const d = parseISO(dateStr);
+        const payrollMonthStr = getPayrollMonthStr(d);
+        if (!savedMonths.includes(payrollMonthStr)) {
+          delete newData[dateStr];
+        }
+      });
+      return newData;
+    });
+    setIsConfirmResetOpen(false);
+    setIsResetModalOpen(false);
+  };
+
+  const confirmReset = (type: 'all' | 'month') => {
+    setResetAction(type);
+    setIsConfirmResetOpen(true);
+  };
+
+  const isCurrentMonthSaved = useMemo(() => {
+    return savedMonths.includes(format(currentMonth, 'yyyy-MM'));
+  }, [savedMonths, currentMonth]);
+
+  const payrollRange = useMemo(() => getPayrollRange(currentMonth), [currentMonth]);
+
   const daysInMonth = useMemo(() => {
-    const start = startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 });
-    const end = endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 });
-    return eachDayOfInterval({ start, end });
-  }, [currentMonth]);
+    const { start, end } = payrollRange;
+    const calendarStart = startOfWeek(start, { weekStartsOn: 1 });
+    const calendarEnd = endOfWeek(end, { weekStartsOn: 1 });
+    return eachDayOfInterval({ start: calendarStart, end: calendarEnd });
+  }, [payrollRange]);
 
   const workedCount = useMemo(() => {
+    const { start, end } = payrollRange;
     return Object.keys(dailyData).filter(d => {
       const date = parseISO(d);
       const data = dailyData[d];
-      return isSameMonth(date, currentMonth) && data.status === 'work';
+      const isInRange = (isAfter(date, start) || isSameDay(date, start)) && (isBefore(date, end) || isSameDay(date, end));
+      return isInRange && data.status === 'work';
     }).length;
-  }, [dailyData, currentMonth]);
+  }, [dailyData, payrollRange]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!selectedDate) return;
@@ -163,6 +423,19 @@ export default function App() {
     }
   };
 
+  const currentRates = useMemo(() => {
+    const salary = parseFloat(basicSalary) || 0;
+    const base = salary / 26 / 8;
+    return {
+      hanh_chinh: base,
+      phu_cap_dem: base * 1.3,
+      tang_ca: base * 1.5,
+      tang_ca_ngay_them: base * 2.1,
+      tang_ca_dem: base * 2.0,
+      tang_ca_cn: base * 2.7,
+    };
+  }, [basicSalary]);
+
   const monthlyTotals = useMemo(() => {
     const parseValue = (val: string) => {
       if (!val) return 0;
@@ -170,28 +443,34 @@ export default function App() {
     };
 
     let t_hc = 0, t_pcd = 0, t_tc = 0, t_tcnt = 0, t_tcd = 0, t_300 = 0;
-    let workedDaysInMonth = 0;
+    let totalHours = 0;
+    const { start, end } = payrollRange;
 
     Object.keys(dailyData).forEach(dateStr => {
       const date = parseISO(dateStr);
-      if (isSameMonth(date, currentMonth)) {
+      const isInRange = (isAfter(date, start) || isSameDay(date, start)) && (isBefore(date, end) || isSameDay(date, end));
+      
+      if (isInRange) {
         const h = dailyData[dateStr];
         if (h.status === 'work') {
-          workedDaysInMonth++;
-          t_hc += parseValue(h.h_hc) * RATES.hanh_chinh;
-          t_pcd += parseValue(h.h_pcd) * RATES.phu_cap_dem;
-          t_tc += parseValue(h.h_tc) * RATES.tang_ca;
+          const dayHours = parseValue(h.h_hc) + parseValue(h.h_pcd) + parseValue(h.h_tc) + 
+                          parseValue(h.h_tcnt) + parseValue(h.h_tcd) + parseValue(h.h_300);
+          totalHours += dayHours;
+          
+          t_hc += parseValue(h.h_hc) * currentRates.hanh_chinh;
+          t_pcd += parseValue(h.h_pcd) * currentRates.phu_cap_dem;
+          t_tc += parseValue(h.h_tc) * currentRates.tang_ca;
           if (shift === 'day') {
-            t_tcnt += parseValue(h.h_tcnt) * RATES.tang_ca_ngay_them;
+            t_tcnt += parseValue(h.h_tcnt) * currentRates.tang_ca_ngay_them;
           }
-          t_tcd += parseValue(h.h_tcd) * RATES.tang_ca_dem;
-          t_300 += parseValue(h.h_300) * RATES.tang_ca_cn;
+          t_tcd += parseValue(h.h_tcd) * currentRates.tang_ca_dem;
+          t_300 += parseValue(h.h_300) * currentRates.tang_ca_cn;
         }
       }
     });
 
     const totalHourly = t_hc + t_pcd + t_tc + t_tcnt + t_tcd + t_300;
-    const currentAllowance = includeAllowance ? parseValue(allowanceAmount) : 0;
+    const currentAllowance = workedCount > 0 ? parseValue(allowanceAmount) : 0;
     const finalTotal = totalHourly + currentAllowance;
 
     return {
@@ -202,10 +481,93 @@ export default function App() {
       t_tcd,
       t_300,
       totalHourly,
+      totalHours,
       currentAllowance,
       finalTotal,
     };
-  }, [dailyData, currentMonth, includeAllowance, shift, allowanceAmount]);
+  }, [dailyData, payrollRange, shift, allowanceAmount, workedCount, currentRates]);
+
+  const chartColors = useMemo(() => {
+    const base = currentTheme.chart;
+    return {
+      hc: base,
+      pcd: themeColor === 'blue' ? '#6366f1' : '#6366f1', // Keep some variety but base on theme
+      tc: themeColor === 'green' ? '#10b981' : '#10b981',
+      tcnt: '#f59e0b',
+      tcd: '#4f46e5',
+      cn: '#a855f7',
+      allowance: '#ec4899'
+    };
+  }, [themeColor, currentTheme.chart]);
+
+  const chartData = useMemo(() => {
+    return [
+      { name: 'Hành chính', value: monthlyTotals.t_hc, color: chartColors.hc },
+      { name: 'Phụ cấp đêm', value: monthlyTotals.t_pcd, color: chartColors.pcd },
+      { name: 'Tăng ca', value: monthlyTotals.t_tc, color: chartColors.tc },
+      { name: 'TC thêm ngày', value: monthlyTotals.t_tcnt, color: chartColors.tcnt, hide: shift !== 'day' },
+      { name: 'Tăng ca đêm', value: monthlyTotals.t_tcd, color: chartColors.tcd },
+      { name: 'TC Chủ Nhật', value: monthlyTotals.t_300, color: chartColors.cn },
+      { name: 'Phụ cấp', value: monthlyTotals.currentAllowance, color: chartColors.allowance },
+    ].filter(item => !item.hide && item.value > 0);
+  }, [monthlyTotals, shift, chartColors]);
+
+  const cumulativeStats = useMemo(() => {
+    const parseValue = (val: string) => {
+      if (!val) return 0;
+      return parseFloat(val.replace(',', '.')) || 0;
+    };
+
+    const history = savedMonths.map(monthStr => {
+      const payrollMonth = parseISO(monthStr + '-01');
+      const { start, end } = getPayrollRange(payrollMonth);
+      
+      let t_hc = 0, t_pcd = 0, t_tc = 0, t_tcnt = 0, t_tcd = 0, t_300 = 0;
+      let totalHours = 0;
+      let workedDays = 0;
+
+      Object.keys(dailyData).forEach(dateStr => {
+        const date = parseISO(dateStr);
+        if ((isAfter(date, start) || isSameDay(date, start)) && (isBefore(date, end) || isSameDay(date, end))) {
+          const h = dailyData[dateStr];
+          if (h.status === 'work') {
+            workedDays++;
+            const dayHours = parseValue(h.h_hc) + parseValue(h.h_pcd) + parseValue(h.h_tc) + 
+                            parseValue(h.h_tcnt) + parseValue(h.h_tcd) + parseValue(h.h_300);
+            totalHours += dayHours;
+            
+            t_hc += parseValue(h.h_hc) * currentRates.hanh_chinh;
+            t_pcd += parseValue(h.h_pcd) * currentRates.phu_cap_dem;
+            t_tc += parseValue(h.h_tc) * currentRates.tang_ca;
+            if (shift === 'day') {
+              t_tcnt += parseValue(h.h_tcnt) * currentRates.tang_ca_ngay_them;
+            }
+            t_tcd += parseValue(h.h_tcd) * currentRates.tang_ca_dem;
+            t_300 += parseValue(h.h_300) * currentRates.tang_ca_cn;
+          }
+        }
+      });
+
+      const total = t_hc + t_pcd + t_tc + t_tcnt + t_tcd + t_300 + (workedDays > 0 ? parseValue(allowanceAmount) : 0);
+      return {
+        monthStr,
+        total,
+        totalHours,
+        workedDays
+      };
+    }).sort((a, b) => b.monthStr.localeCompare(a.monthStr));
+
+    const grandTotal = history.reduce((sum, item) => sum + item.total, 0);
+    const grandHours = history.reduce((sum, item) => sum + item.totalHours, 0);
+    const grandDays = history.reduce((sum, item) => sum + item.workedDays, 0);
+
+    return {
+      history,
+      grandTotal,
+      grandHours,
+      grandDays
+    };
+  }, [savedMonths, dailyData, shift, currentRates, allowanceAmount]);
 
   const resetHours = () => {
     setDailyData(prev => {
@@ -215,34 +577,56 @@ export default function App() {
     });
   };
 
-  const applyPreset = (type: '9h' | '11.5h' | 'cn_11.5h' | 'cn_9h') => {
+  const applyPreset = (type: '9h' | '11.5h') => {
     if (!selectedDate) return;
     
-    let presetHours: Partial<HoursState> = {};
+    const isSunday = parseISO(selectedDate).getDay() === 0;
+    let presetKey = '';
     
-    switch (type) {
-      case '9h':
-        presetHours = { h_pcd: '2', h_tc: '6' };
-        break;
-      case '11.5h':
-        presetHours = { h_pcd: '2', h_tc: '7.5', h_tcd: '1' };
-        break;
-      case 'cn_11.5h':
-        presetHours = { h_tcd: '3.5', h_300: '7' };
-        break;
-      case 'cn_9h':
-        presetHours = { h_tcd: '3.5', h_300: '4.5' };
-        break;
+    if (isSunday) {
+      presetKey = type === '9h' ? 'sun_9h' : 'sun_11.5h';
+    } else {
+      presetKey = shift === 'night' 
+        ? (type === '9h' ? 'night_9h' : 'night_11.5h')
+        : (type === '9h' ? 'day_9h' : 'day_11.5h');
     }
+
+    const presetConfig = presets[presetKey as keyof typeof presets];
     
     setDailyData(prev => ({
       ...prev,
       [selectedDate]: {
         ...EMPTY_HOURS,
-        ...presetHours,
+        ...presetConfig.hours,
         status: 'work'
       }
     }));
+  };
+
+  const openEditPreset = (type: '9h' | '11.5h') => {
+    const isSunday = parseISO(selectedDate!).getDay() === 0;
+    let presetKey = '';
+    
+    if (isSunday) {
+      presetKey = type === '9h' ? 'sun_9h' : 'sun_11.5h';
+    } else {
+      presetKey = shift === 'night' 
+        ? (type === '9h' ? 'night_9h' : 'night_11.5h')
+        : (type === '9h' ? 'day_9h' : 'day_11.5h');
+    }
+
+    setEditingPresetKey(presetKey);
+    setTempPreset(JSON.parse(JSON.stringify(presets[presetKey as keyof typeof presets])));
+    setIsEditPresetModalOpen(true);
+  };
+
+  const savePreset = () => {
+    if (!editingPresetKey) return;
+    setPresets(prev => ({
+      ...prev,
+      [editingPresetKey]: tempPreset
+    }));
+    setIsEditPresetModalOpen(false);
   };
 
   const formatCurrency = (value: number) => {
@@ -259,30 +643,87 @@ export default function App() {
   ];
 
   return (
-    <div className={`min-h-screen transition-colors duration-300 font-sans p-4 md:p-8 ${isDarkMode ? 'bg-neutral-900 text-white' : 'bg-neutral-50 text-neutral-900'}`}>
+    <div className={`min-h-screen transition-colors duration-300 font-sans p-3 sm:p-4 md:p-8 ${isDarkMode ? 'bg-neutral-900 text-white' : 'bg-neutral-50 text-neutral-900'}`}>
       <div className="max-w-6xl mx-auto">
-        <header className="mb-8 flex flex-col items-center">
-          <div className="w-full flex justify-between items-center mb-6">
-            <div className="flex gap-3">
+        <header className="mb-6 sm:mb-8 flex flex-col items-center">
+          <div className="w-full flex flex-col sm:flex-row justify-between items-center gap-4 mb-6">
+            <div className="flex w-full sm:w-auto gap-2 sm:gap-3">
               <button 
                 onClick={() => setShift('day')}
-                className={`px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center gap-2 shadow-sm border ${shift === 'day' ? 'bg-orange-500 text-white border-orange-400' : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
+                className={`flex-1 sm:flex-none px-4 sm:px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${shift === 'day' ? (themeColor === 'amber' ? 'bg-orange-500 text-white border-orange-400' : currentTheme.bg + ' text-white ' + currentTheme.border) : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
               >
-                <Sun size={18} /> Ca ngày
+                <Sun size={18} /> <span className="hidden xs:inline">Ca ngày</span><span className="xs:hidden">Ngày</span>
               </button>
               <button 
                 onClick={() => setShift('night')}
-                className={`px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center gap-2 shadow-sm border ${shift === 'night' ? 'bg-indigo-600 text-white border-indigo-500' : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
+                className={`flex-1 sm:flex-none px-4 sm:px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${shift === 'night' ? (themeColor === 'blue' ? 'bg-indigo-600 text-white border-indigo-500' : currentTheme.secondary + ' text-white ' + currentTheme.border) : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
               >
-                <Moon size={18} /> Ca đêm
+                <Moon size={18} /> <span className="hidden xs:inline">Ca đêm</span><span className="xs:hidden">Đêm</span>
               </button>
             </div>
-            <button 
-              onClick={() => setIsDarkMode(!isDarkMode)}
-              className={`p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-yellow-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+            
+            <div className="flex w-full sm:w-auto justify-between sm:justify-end gap-2 sm:gap-3">
+              <div className="relative">
+                <button 
+                  className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+                >
+                  <Bell size={20} className="sm:w-6 sm:h-6" />
+                </button>
+                {notifications.length > 0 && (
+                  <motion.span 
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-red-500 text-white text-[8px] sm:text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-white dark:border-neutral-900"
+                  >
+                    {notifications.length}
+                  </motion.span>
+                )}
+              </div>
+              <button 
+                onClick={handleToggleSaveMonth}
+                className={`flex-1 sm:flex-none px-3 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${isCurrentMonthSaved ? `${currentTheme.bg} text-white border-transparent ${currentTheme.hover}` : isDarkMode ? 'bg-neutral-800 text-neutral-300 border-neutral-700 hover:bg-neutral-700' : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50'}`}
+              >
+                <Save size={16} className="sm:w-[18px] sm:h-[18px]" /> {isCurrentMonthSaved ? 'Đã lưu' : 'Lưu tháng'}
+              </button>
+              <button 
+                onClick={() => setIsResetModalOpen(true)}
+                className={`p-2.5 sm:px-4 sm:py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${isDarkMode ? 'bg-neutral-800 text-red-400 border-neutral-700 hover:bg-neutral-700' : 'bg-white text-red-500 border-neutral-200 hover:bg-neutral-50'}`}
+              >
+                <RotateCcw size={18} /> <span className="hidden sm:inline">Reset</span>
+              </button>
+              <button 
+                onClick={() => setIsThemeModalOpen(true)}
+                className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+              >
+                <Palette size={20} className={`sm:w-6 sm:h-6 ${currentTheme.primary}`} />
+              </button>
+              <button 
+                onClick={() => setIsDarkMode(!isDarkMode)}
+                className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-yellow-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+              >
+                {isDarkMode ? <Sun size={20} className="sm:w-6 sm:h-6" /> : <Moon size={20} className="sm:w-6 sm:h-6" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="w-full flex justify-center mb-6">
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => setIsCumulativeModalOpen(true)}
+              className={`px-8 py-4 rounded-3xl shadow-lg flex flex-col items-center gap-1 transition-all border ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-white border-neutral-100 hover:bg-neutral-50'}`}
             >
-              {isDarkMode ? <Sun size={24} /> : <Moon size={24} />}
-            </button>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">Tổng thu nhập tích lũy</span>
+              <span className={`text-2xl font-black font-mono ${currentTheme.primary}`}>
+                {formatCurrency(cumulativeStats.grandTotal)}
+              </span>
+              <div className="flex items-center gap-2 mt-1">
+                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`}>
+                  {cumulativeStats.history.length} tháng đã lưu
+                </span>
+                <Info size={12} className="text-neutral-300" />
+              </div>
+            </motion.button>
           </div>
 
           <motion.div 
@@ -290,7 +731,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0 }}
             className={`inline-flex items-center justify-center p-3 rounded-2xl shadow-sm mb-4 ${isDarkMode ? 'bg-neutral-800' : 'bg-white'}`}
           >
-            <Calculator className="text-blue-600 mr-3" size={32} />
+            <Calculator className={`${currentTheme.primary} mr-3`} size={32} />
             <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Công Cụ Tính Lương</h1>
           </motion.div>
           <p className={isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}>Quản lý ngày công và tính toán thu nhập tự động</p>
@@ -301,19 +742,19 @@ export default function App() {
           <motion.section 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="xl:col-span-1 space-y-6"
+            className="xl:col-span-1 space-y-6 order-1"
           >
             <div className={`p-6 rounded-3xl shadow-sm border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}>
               <div className="flex items-center justify-between mb-6">
                 <h2 className="text-lg font-semibold flex items-center">
-                  <CalendarIcon className="mr-2 text-blue-600" size={20} />
+                  <CalendarIcon className={`mr-2 ${currentTheme.primary}`} size={20} />
                   Lịch làm việc
                 </h2>
                 <div className="flex items-center gap-2">
                   <button onClick={prevMonth} className="p-1 hover:bg-neutral-100 rounded-lg transition-colors">
                     <ChevronLeft size={20} />
                   </button>
-                  <button onClick={goToToday} className="text-xs font-medium px-2 py-1 hover:bg-neutral-100 rounded-lg transition-colors">
+                  <button onClick={goToToday} className={`text-xs font-medium px-2 py-1 rounded-lg transition-colors ${isDarkMode ? 'hover:bg-neutral-700 text-neutral-400' : 'hover:bg-neutral-100 text-neutral-600'}`}>
                     Hôm nay
                   </button>
                   <button onClick={nextMonth} className="p-1 hover:bg-neutral-100 rounded-lg transition-colors">
@@ -322,13 +763,22 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="text-center mb-4">
+              <div className="text-center mb-4 flex items-center justify-center gap-2">
                 <span className="text-sm font-bold uppercase tracking-widest text-neutral-400">
                   {format(currentMonth, 'MMMM yyyy', { locale: vi })}
                 </span>
+                {isCurrentMonthSaved && (
+                  <motion.span 
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    className="px-2 py-0.5 rounded-full bg-green-100 text-green-600 text-[10px] font-bold flex items-center gap-1"
+                  >
+                    <Save size={10} /> Đã lưu
+                  </motion.span>
+                )}
               </div>
 
-              <div className="grid grid-cols-7 gap-1 mb-2">
+              <div className="grid grid-cols-7 gap-1.5 sm:gap-2 mb-2">
                 {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => (
                   <div key={day} className="text-[10px] font-bold text-neutral-300 text-center py-1">
                     {day}
@@ -336,14 +786,22 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1">
+              <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
                 {daysInMonth.map((day, idx) => {
                   const dateStr = format(day, 'yyyy-MM-dd');
-                  const isCurrentMonth = isSameMonth(day, currentMonth);
+                  const { start, end } = payrollRange;
+                  const isInRange = (isAfter(day, start) || isSameDay(day, start)) && (isBefore(day, end) || isSameDay(day, end));
                   const dayData = dailyData[dateStr];
                   const status = dayData?.status || 'none';
                   
-                  if (!isCurrentMonth) return <div key={idx} className="aspect-square" />;
+                  if (!isInRange) return (
+                    <div 
+                      key={idx} 
+                      className={`aspect-square rounded-xl flex items-center justify-center text-xs opacity-20 ${isDarkMode ? 'text-neutral-600' : 'text-neutral-300'}`}
+                    >
+                      {format(day, 'd')}
+                    </div>
+                  );
 
                   return (
                     <button
@@ -364,16 +822,16 @@ export default function App() {
                                              parseValue(dayData.h_300);
                             
                             if (isSunday) {
-                              if (totalPaid > 8) return 'bg-purple-600 text-white shadow-md shadow-purple-100';
-                              return 'bg-orange-500 text-white shadow-md shadow-orange-100';
+                              if (totalPaid > 8) return currentTheme.secondary + ' text-white shadow-md opacity-90';
+                              return currentTheme.bg + ' text-white shadow-md opacity-80';
                             } else {
-                              if (totalPaid > 9) return 'bg-indigo-600 text-white shadow-md shadow-indigo-100';
-                              return 'bg-blue-600 text-white shadow-md shadow-blue-100';
+                              if (totalPaid > 9) return currentTheme.secondary + ' text-white shadow-md';
+                              return currentTheme.bg + ' text-white shadow-md';
                             }
                           }
                           return isDarkMode ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300' : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-600';
                         })()}
-                        ${isToday(day) && status === 'none' ? 'border-2 border-blue-400' : ''}
+                        ${isToday(day) && status === 'none' ? `border-2 ${currentTheme.primary.replace('text-', 'border-')}` : ''}
                       `}
                     >
                       <span className="font-medium">{format(day, 'd')}</span>
@@ -403,22 +861,16 @@ export default function App() {
               <div className="mt-6 pt-6 border-t border-neutral-50 flex flex-col gap-3">
                 <div className="flex justify-between items-center">
                   <span className="text-sm text-neutral-500">Ngày làm trong tháng:</span>
-                  <span className="text-lg font-bold text-blue-600">{workedCount} ngày</span>
+                  <span className={`text-lg font-bold ${currentTheme.primary}`}>{workedCount} ngày</span>
                 </div>
                 
                 {/* Legend */}
                 <div className="grid grid-cols-2 gap-y-2 gap-x-4 mt-1">
                   <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className="w-2.5 h-2.5 rounded-full bg-blue-600" /> 9h Thường
+                    <div className={`w-2.5 h-2.5 rounded-full ${currentTheme.bg}`} /> {shift === 'night' ? presets['night_9h'].label : presets['day_9h'].label} Thường
                   </div>
                   <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className="w-2.5 h-2.5 rounded-full bg-indigo-600" /> 11.5h Thường
-                  </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className="w-2.5 h-2.5 rounded-full bg-orange-500" /> 9h CN
-                  </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className="w-2.5 h-2.5 rounded-full bg-purple-600" /> 11.5h CN
+                    <div className={`w-2.5 h-2.5 rounded-full ${currentTheme.secondary}`} /> {shift === 'night' ? presets['night_11.5h'].label : presets['day_11.5h'].label} Tăng ca
                   </div>
                   <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
                     <div className="w-2.5 h-2.5 rounded-full bg-red-500" /> Ngày nghỉ
@@ -437,45 +889,73 @@ export default function App() {
           <motion.section 
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
-            className={`xl:col-span-1 p-6 rounded-3xl shadow-sm border h-fit ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}
+            className={`xl:col-span-1 p-6 rounded-3xl shadow-sm border h-fit order-3 xl:order-2 ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}
           >
             <h2 className="text-lg font-semibold flex items-center mb-6">
-              <DollarSign className="mr-2 text-blue-600" size={20} />
-              Cài đặt phụ cấp
+              <DollarSign className={`mr-2 ${currentTheme.primary}`} size={20} />
+              Cài đặt lương & phụ cấp
             </h2>
             
-            <div className={`p-5 rounded-3xl space-y-4 border ${isDarkMode ? 'bg-blue-900/20 border-blue-800/30' : 'bg-blue-50 border-blue-100'}`}>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Info className="text-blue-500" size={18} />
-                  <span className={`text-sm font-bold ${isDarkMode ? 'text-blue-300' : 'text-blue-800'}`}>Phụ cấp cố định</span>
+            <div className="space-y-4">
+              <button 
+                onClick={() => setIsSalaryModalOpen(true)}
+                className={`w-full p-5 rounded-3xl space-y-3 border text-left transition-all hover:scale-[1.02] active:scale-[0.98] ${isDarkMode ? currentTheme.darkBg + ' ' + currentTheme.darkBorder : currentTheme.lightBg + ' ' + currentTheme.border}`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Calculator className={currentTheme.accent} size={18} />
+                    <span className={`text-sm font-bold ${isDarkMode ? 'text-white' : 'text-neutral-800'}`}>Lương cơ bản</span>
+                  </div>
+                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`}>Chỉnh sửa</span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    checked={includeAllowance} 
-                    onChange={(e) => setIncludeAllowance(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className={`w-11 h-6 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600 ${isDarkMode ? 'bg-neutral-600' : 'bg-neutral-200'}`}></div>
-                </label>
-              </div>
-              
-              <div className={`relative transition-opacity duration-300 ${includeAllowance ? 'opacity-100' : 'opacity-50 pointer-events-none'}`}>
-                <input
-                  type="text"
-                  value={allowanceAmount}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val === '' || /^[0-9]*$/.test(val)) {
-                      setAllowanceAmount(val);
-                    }
-                  }}
-                  placeholder="Nhập số tiền..."
-                  className={`w-full px-4 py-2.5 rounded-xl border font-bold text-lg transition-all outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 text-blue-400' : 'bg-white border-blue-200 text-blue-600'}`}
-                />
-                <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-blue-400 font-mono">VNĐ</span>
-              </div>
+                
+                <div className="flex items-baseline gap-1">
+                  <span className={`text-2xl font-black ${currentTheme.primary}`}>
+                    {formatCurrency(parseFloat(basicSalary) || 0).replace(' VNĐ', '')}
+                  </span>
+                  <span className={`text-xs font-mono font-bold ${currentTheme.accent}`}>VNĐ</span>
+                </div>
+
+                <div className={`grid grid-cols-2 gap-x-4 gap-y-1 pt-2 border-t ${isDarkMode ? 'border-white/10' : 'border-black/5'}`}>
+                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                    <span>HC:</span>
+                    <span>{formatCurrency(currentRates.hanh_chinh)}/h</span>
+                  </div>
+                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                    <span>Đêm:</span>
+                    <span>{formatCurrency(currentRates.phu_cap_dem)}/h</span>
+                  </div>
+                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                    <span>TC:</span>
+                    <span>{formatCurrency(currentRates.tang_ca)}/h</span>
+                  </div>
+                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                    <span>TC Đêm:</span>
+                    <span>{formatCurrency(currentRates.tang_ca_dem)}/h</span>
+                  </div>
+                </div>
+              </button>
+
+              <button 
+                onClick={() => setIsAllowanceModalOpen(true)}
+                className={`w-full p-5 rounded-3xl space-y-3 border text-left transition-all hover:scale-[1.02] active:scale-[0.98] ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-50 border-neutral-100'}`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Info className="text-neutral-400" size={18} />
+                    <span className={`text-sm font-bold ${isDarkMode ? 'text-neutral-300' : 'text-neutral-800'}`}>Phụ cấp cố định</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-neutral-400 uppercase bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded-full">Chỉnh sửa</span>
+                </div>
+                
+                <div className="flex items-baseline gap-1">
+                  <span className={`text-2xl font-black ${isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
+                    {formatCurrency(parseFloat(allowanceAmount) || 0).replace(' VNĐ', '')}
+                  </span>
+                  <span className="text-xs text-neutral-400 font-mono font-bold">VNĐ</span>
+                </div>
+                <p className="text-[10px] text-neutral-400 font-medium italic">Tự động cộng vào tổng thu nhập hàng tháng</p>
+              </button>
             </div>
           </motion.section>
 
@@ -483,11 +963,11 @@ export default function App() {
           <motion.section 
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
-            className="xl:col-span-1 space-y-6"
+            className="xl:col-span-1 space-y-6 order-2 xl:order-3"
           >
             <div className={`p-6 rounded-3xl shadow-sm border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}>
               <h2 className="text-lg font-semibold mb-6 flex items-center">
-                <DollarSign className="mr-2 text-green-600" size={20} />
+                <DollarSign className={`mr-2 ${currentTheme.primary}`} size={20} />
                 Chi tiết thu nhập
               </h2>
               <div className="space-y-4">
@@ -498,24 +978,71 @@ export default function App() {
                   { label: 'Tiền TC thêm ngày', value: monthlyTotals.t_tcnt, visible: shift === 'day' },
                   { label: 'Tiền Tăng ca đêm (200%)', value: monthlyTotals.t_tcd },
                   { label: 'Tiền TC Chủ Nhật (270%)', value: monthlyTotals.t_300 },
-                  { label: 'Phụ cấp cố định', value: monthlyTotals.currentAllowance, isFixed: true, active: includeAllowance, visible: includeAllowance },
+                  { label: 'Phụ cấp cố định', value: monthlyTotals.currentAllowance, isFixed: true },
                 ].filter(item => item.visible !== false).map((item, index) => (
-                  <div key={index} className={`flex justify-between items-center py-2 border-bottom last:border-0 ${isDarkMode ? 'border-neutral-700' : 'border-neutral-50'} ${item.active === false ? 'opacity-30' : ''}`}>
+                  <div key={index} className={`flex justify-between items-center py-2 border-b last:border-0 ${isDarkMode ? 'border-neutral-700' : 'border-neutral-50'}`}>
                     <span className={isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}>{item.label}</span>
-                    <span className={`font-mono font-medium ${item.isFixed ? 'text-blue-500' : isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
+                    <span className={`font-mono font-medium ${item.isFixed ? currentTheme.primary : isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
                       {formatCurrency(item.value)}
                     </span>
                   </div>
                 ))}
+                
+                <div className={`flex justify-between items-center py-2 border-b ${isDarkMode ? 'border-neutral-700' : 'border-neutral-50'}`}>
+                  <span className={isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}>Tổng số giờ làm</span>
+                  <span className={`font-mono font-bold ${isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
+                    {monthlyTotals.totalHours} giờ
+                  </span>
+                </div>
               </div>
+
+              {chartData.length > 0 && (
+                <div className="mt-8">
+                  <h3 className={`text-sm font-bold uppercase tracking-wider mb-4 ${isDarkMode ? 'text-neutral-500' : 'text-neutral-400'}`}>
+                    Biểu đồ phân bổ thu nhập
+                  </h3>
+                  <div className="h-64 sm:h-72 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={chartData} margin={{ top: 20, right: 10, left: 10, bottom: 40 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isDarkMode ? '#333' : '#eee'} />
+                        <XAxis 
+                          dataKey="name" 
+                          tick={{ fontSize: 9, fill: isDarkMode ? '#999' : '#666' }}
+                          axisLine={false}
+                          tickLine={false}
+                          interval={0}
+                          angle={-45}
+                          textAnchor="end"
+                        />
+                        <YAxis hide />
+                        <Tooltip 
+                          formatter={(value: number) => [formatCurrency(value), 'Số tiền']}
+                          contentStyle={{ 
+                            backgroundColor: isDarkMode ? '#171717' : '#fff', 
+                            borderColor: isDarkMode ? '#333' : '#eee',
+                            borderRadius: '12px',
+                            fontSize: '12px',
+                            color: isDarkMode ? '#fff' : '#000'
+                          }}
+                        />
+                        <Bar dataKey="value" radius={[6, 6, 0, 0]} barSize={30}>
+                          {chartData.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={entry.color} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
             </div>
 
             <motion.div 
               layout
-              className="bg-blue-600 p-8 rounded-3xl shadow-lg shadow-blue-200 text-white relative overflow-hidden"
+              className={`${currentTheme.bg} p-8 rounded-3xl shadow-lg ${currentTheme.shadow} text-white relative overflow-hidden`}
             >
               <div className="relative z-10">
-                <p className="text-blue-100 text-sm font-medium uppercase tracking-wider mb-2">Tổng lương tháng {format(currentMonth, 'MM')}</p>
+                <p className="opacity-80 text-sm font-medium uppercase tracking-wider mb-2">Tổng lương tháng {format(currentMonth, 'MM')}</p>
                 <AnimatePresence mode="wait">
                   <motion.h3 
                     key={monthlyTotals.finalTotal}
@@ -540,6 +1067,106 @@ export default function App() {
         </footer>
       </div>
 
+      {/* Cumulative History Modal */}
+      <AnimatePresence>
+        {isCumulativeModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsCumulativeModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: "100%", opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: "100%", opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-2xl p-6 sm:p-8 sm:rounded-3xl rounded-t-3xl shadow-2xl border overflow-hidden flex flex-col max-h-[90vh] ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <button 
+                onClick={() => setIsCumulativeModalOpen(false)}
+                className="absolute top-6 right-6 p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl transition-colors"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="mb-8">
+                <h3 className="text-2xl font-bold flex items-center gap-3">
+                  <div className={`p-2 rounded-xl ${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`}>
+                    <DollarSign size={24} />
+                  </div>
+                  Thống kê tích lũy
+                </h3>
+                <p className={`text-sm mt-2 ${isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                  Tổng hợp thu nhập từ tất cả các tháng bạn đã lưu.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 mb-8">
+                <div className={`p-4 rounded-2xl border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-50 border-neutral-100'}`}>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">Tổng thực nhận</p>
+                  <p className={`text-lg font-bold font-mono ${currentTheme.primary}`}>{formatCurrency(cumulativeStats.grandTotal)}</p>
+                </div>
+                <div className={`p-4 rounded-2xl border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-50 border-neutral-100'}`}>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">Tổng giờ làm</p>
+                  <p className={`text-lg font-bold font-mono ${currentTheme.primary}`}>{cumulativeStats.grandHours} giờ</p>
+                </div>
+                <div className={`p-4 rounded-2xl border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-50 border-neutral-100'}`}>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mb-1">Tổng ngày công</p>
+                  <p className={`text-lg font-bold font-mono ${currentTheme.primary}`}>{cumulativeStats.grandDays} ngày</p>
+                </div>
+              </div>
+
+              <div className="space-y-3 max-h-full overflow-y-auto pr-2 custom-scrollbar">
+                {cumulativeStats.history.length > 0 ? (
+                  cumulativeStats.history.map((item) => (
+                    <div 
+                      key={item.monthStr}
+                      className={`p-4 rounded-2xl border flex items-center justify-between transition-all hover:scale-[1.01] ${isDarkMode ? 'bg-neutral-800/50 border-neutral-700 hover:bg-neutral-800' : 'bg-white border-neutral-100 hover:bg-neutral-50'}`}
+                    >
+                      <div className="flex items-center gap-4">
+                        <div className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center ${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`}>
+                          <span className="text-[10px] font-bold uppercase leading-none">{format(parseISO(item.monthStr + '-01'), 'MMM')}</span>
+                          <span className="text-lg font-black leading-none">{format(parseISO(item.monthStr + '-01'), 'yy')}</span>
+                        </div>
+                        <div>
+                          <p className="font-bold text-sm">Tháng {format(parseISO(item.monthStr + '-01'), 'MM/yyyy')}</p>
+                          <p className="text-[10px] text-neutral-400 font-medium">
+                            {item.workedDays} ngày công • {item.totalHours} giờ làm
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <p className={`font-mono font-bold ${currentTheme.primary}`}>{formatCurrency(item.total)}</p>
+                        <button 
+                          onClick={() => {
+                            setCurrentMonth(getPayrollMonth(parseISO(item.monthStr + '-01')));
+                            setIsCumulativeModalOpen(false);
+                          }}
+                          className={`text-[10px] font-bold hover:underline ${currentTheme.primary}`}
+                        >
+                          Xem chi tiết
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-center py-12">
+                    <div className="w-16 h-16 bg-neutral-100 dark:bg-neutral-800 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <Save className="text-neutral-300" size={32} />
+                    </div>
+                    <p className="text-neutral-400 text-sm">Chưa có tháng nào được lưu.</p>
+                    <p className="text-[10px] text-neutral-500 mt-1">Hãy ấn "Lưu tháng" để bắt đầu tích lũy thu nhập.</p>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Modal Popup */}
       <AnimatePresence>
         {isModalOpen && selectedDate && (
@@ -552,10 +1179,11 @@ export default function App() {
               className="absolute inset-0 bg-black/60 backdrop-blur-sm"
             />
             <motion.div 
-              initial={{ scale: 0.9, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className={`relative w-full max-w-md p-6 rounded-3xl shadow-2xl border ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-md p-6 rounded-3xl shadow-2xl border max-h-[90vh] overflow-y-auto ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
             >
               <button 
                 onClick={() => setIsModalOpen(false)}
@@ -566,7 +1194,7 @@ export default function App() {
 
               <div className="mb-6">
                 <h3 className="text-xl font-bold flex items-center gap-2">
-                  <CalendarIcon className="text-blue-600" size={24} />
+                  <CalendarIcon className={currentTheme.primary} size={24} />
                   Ngày {format(parseISO(selectedDate), 'dd/MM/yyyy')}
                 </h3>
               </div>
@@ -577,16 +1205,16 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-4">
                     <button 
                       onClick={() => setDayStatus('work')}
-                      className="flex flex-col items-center gap-3 p-6 rounded-2xl border-2 border-blue-100 bg-blue-50 hover:bg-blue-100 transition-all text-blue-700 font-bold group"
+                      className={`flex flex-col items-center gap-3 p-6 rounded-2xl border-2 transition-all font-bold group ${isDarkMode ? `${currentTheme.darkBg} ${currentTheme.darkBorder} ${currentTheme.primary}` : `${currentTheme.lightBg} ${currentTheme.border} ${currentTheme.primary} hover:bg-opacity-80`}`}
                     >
-                      <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-lg shadow-blue-200 group-hover:scale-110 transition-transform">
+                      <div className={`w-12 h-12 rounded-full text-white flex items-center justify-center shadow-lg ${currentTheme.shadow} ${currentTheme.bg} group-hover:scale-110 transition-transform`}>
                         <CheckCircle2 size={24} />
                       </div>
                       Đi làm
                     </button>
                     <button 
                       onClick={() => setDayStatus('off')}
-                      className="flex flex-col items-center gap-3 p-6 rounded-2xl border-2 border-red-100 bg-red-50 hover:bg-red-100 transition-all text-red-700 font-bold group"
+                      className={`flex flex-col items-center gap-3 p-6 rounded-2xl border-2 transition-all font-bold group ${isDarkMode ? 'bg-red-900/20 border-red-800/30 text-red-400' : 'bg-red-50 border-red-100 text-red-700 hover:bg-red-100'}`}
                     >
                       <div className="w-12 h-12 rounded-full bg-red-500 text-white flex items-center justify-center shadow-lg shadow-red-200 group-hover:scale-110 transition-transform">
                         <X size={24} />
@@ -612,31 +1240,55 @@ export default function App() {
                       {parseISO(selectedDate).getDay() === 0 ? (
                         <>
                           <button 
-                            onClick={() => applyPreset('cn_11.5h')}
-                            className={`p-3 rounded-xl border text-sm font-bold transition-all ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
+                            onClick={() => applyPreset('11.5h')}
+                            className={`p-3 pr-10 rounded-xl border text-sm font-bold transition-all flex items-center justify-center gap-2 relative group ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
                           >
-                            Làm CN 11,5h
+                            <span 
+                              onClick={(e) => { e.stopPropagation(); openEditPreset('11.5h'); }}
+                              className="absolute right-2 text-lg hover:scale-125 transition-transform"
+                            >
+                              🐷
+                            </span>
+                            Làm CN {presets['sun_11.5h'].label}
                           </button>
                           <button 
-                            onClick={() => applyPreset('cn_9h')}
-                            className={`p-3 rounded-xl border text-sm font-bold transition-all ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
+                            onClick={() => applyPreset('9h')}
+                            className={`p-3 pr-10 rounded-xl border text-sm font-bold transition-all flex items-center justify-center gap-2 relative group ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
                           >
-                            Làm CN 9h
+                            <span 
+                              onClick={(e) => { e.stopPropagation(); openEditPreset('9h'); }}
+                              className="absolute right-2 text-lg hover:scale-125 transition-transform"
+                            >
+                              🐷
+                            </span>
+                            Làm CN {presets['sun_9h'].label}
                           </button>
                         </>
                       ) : (
                         <>
                           <button 
                             onClick={() => applyPreset('9h')}
-                            className={`p-3 rounded-xl border text-sm font-bold transition-all ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
+                            className={`p-3 pr-10 rounded-xl border text-sm font-bold transition-all flex items-center justify-center gap-2 relative group ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
                           >
-                            Làm 9h
+                            <span 
+                              onClick={(e) => { e.stopPropagation(); openEditPreset('9h'); }}
+                              className="absolute right-2 text-lg hover:scale-125 transition-transform"
+                            >
+                              🐷
+                            </span>
+                            Làm {shift === 'night' ? presets['night_9h'].label : presets['day_9h'].label}
                           </button>
                           <button 
                             onClick={() => applyPreset('11.5h')}
-                            className={`p-3 rounded-xl border text-sm font-bold transition-all ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
+                            className={`p-3 pr-10 rounded-xl border text-sm font-bold transition-all flex items-center justify-center gap-2 relative group ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-neutral-50 border-neutral-200 hover:bg-neutral-100'}`}
                           >
-                            Làm 11,5h
+                            <span 
+                              onClick={(e) => { e.stopPropagation(); openEditPreset('11.5h'); }}
+                              className="absolute right-2 text-lg hover:scale-125 transition-transform"
+                            >
+                              🐷
+                            </span>
+                            Làm {shift === 'night' ? presets['night_11.5h'].label : presets['day_11.5h'].label}
                           </button>
                         </>
                       )}
@@ -653,12 +1305,13 @@ export default function App() {
                         <div className="relative">
                           <input
                             type="text"
+                            inputMode="decimal"
                             id={field.id}
                             name={field.id}
                             value={currentDayData[field.id as keyof HoursState] as string}
                             onChange={handleInputChange}
                             placeholder="0"
-                            className={`w-full px-4 py-3 border rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 text-white' : 'bg-neutral-50 border-neutral-200 text-neutral-900'}`}
+                            className={`w-full px-4 py-3 border rounded-xl focus:ring-2 transition-all outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 text-white ' + currentTheme.ring : 'bg-neutral-50 border-neutral-200 text-neutral-900 ' + currentTheme.ring}`}
                           />
                           <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-mono">giờ</span>
                         </div>
@@ -675,7 +1328,7 @@ export default function App() {
                     </button>
                     <button 
                       onClick={saveHours}
-                      className="flex-[2] py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-lg shadow-blue-200 transition-all"
+                      className={`flex-[2] py-3 text-white rounded-xl font-bold shadow-lg transition-all ${currentTheme.bg} ${currentTheme.hover} ${currentTheme.shadow}`}
                     >
                       Xác nhận & Lưu
                     </button>
@@ -686,6 +1339,425 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Edit Preset Modal */}
+      <AnimatePresence>
+        {isEditPresetModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsEditPresetModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-md p-6 rounded-3xl shadow-2xl border max-h-[90vh] overflow-y-auto ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <h3 className="text-xl font-bold mb-6 flex items-center gap-2">
+                <span>🐷</span> Chỉnh sửa Preset
+              </h3>
+              
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <label className={`text-sm font-medium ${isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}`}>Tên hiển thị (ví dụ: 11.5h)</label>
+                  <input
+                    type="text"
+                    value={tempPreset.label}
+                    onChange={(e) => setTempPreset({ ...tempPreset, label: e.target.value })}
+                    className={`w-full px-4 py-3 border rounded-xl outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 text-white' : 'bg-neutral-50 border-neutral-200 text-neutral-900'}`}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 max-h-[40vh] overflow-y-auto pr-2 custom-scrollbar">
+                  {inputFields.filter(f => f.visible !== false).map((field) => (
+                    <div key={field.id} className="space-y-2">
+                      <label className={`text-sm font-medium flex items-center ${isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                        <span className={`${field.color} mr-2`}>{field.icon}</span>
+                        {field.label}
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={tempPreset.hours[field.id as keyof HoursState] || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '' || /^[0-9]*[.,]?[0-9]*$/.test(val)) {
+                              setTempPreset({
+                                ...tempPreset,
+                                hours: { ...tempPreset.hours, [field.id]: val }
+                              });
+                            }
+                          }}
+                          placeholder="0"
+                          className={`w-full px-4 py-3 border rounded-xl outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 text-white' : 'bg-neutral-50 border-neutral-200 text-neutral-900'}`}
+                        />
+                        <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-neutral-400 font-mono">giờ</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex gap-3 pt-4">
+                  <button 
+                    onClick={() => setIsEditPresetModalOpen(false)}
+                    className={`flex-1 py-3 rounded-xl font-bold transition-all ${isDarkMode ? 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'}`}
+                  >
+                    Hủy
+                  </button>
+                  <button 
+                    onClick={savePreset}
+                    className={`flex-[2] py-3 text-white rounded-xl font-bold shadow-lg transition-all ${currentTheme.bg} ${currentTheme.hover} ${currentTheme.shadow}`}
+                  >
+                    Lưu thay đổi
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Reset Options Modal */}
+      <AnimatePresence>
+        {isResetModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsResetModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: "100%", opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: "100%", opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-sm p-6 sm:rounded-3xl rounded-t-3xl shadow-2xl border ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <h3 className="text-xl font-bold mb-6 text-center">Tùy chọn Reset</h3>
+              <div className="space-y-3">
+                <button 
+                  onClick={() => confirmReset('month')}
+                  className={`w-full py-4 rounded-2xl font-bold flex items-center justify-center gap-3 transition-all ${isDarkMode ? 'bg-neutral-800 text-white hover:bg-neutral-700' : 'bg-neutral-100 text-neutral-900 hover:bg-neutral-200'}`}
+                >
+                  <CalendarIcon size={20} /> Reset tháng này
+                </button>
+                <button 
+                  onClick={() => confirmReset('all')}
+                  className="w-full py-4 bg-red-500 hover:bg-red-600 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg shadow-red-200 transition-all"
+                >
+                  <Trash2 size={20} /> Reset tất cả
+                </button>
+                <p className="text-[10px] text-neutral-500 text-center mt-2 px-4 italic">
+                  * Reset tất cả sẽ không xoá các tháng đã được nhấn "Lưu tháng"
+                </p>
+                <button 
+                  onClick={() => setIsResetModalOpen(false)}
+                  className="w-full py-3 text-sm text-neutral-500 font-medium mt-2"
+                >
+                  Hủy bỏ
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Confirmation Modal */}
+      <AnimatePresence>
+        {isConfirmResetOpen && (
+          <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsConfirmResetOpen(false)}
+              className="absolute inset-0 bg-black/80 backdrop-blur-md"
+            />
+            <motion.div 
+              initial={{ y: "100%", opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: "100%", opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-xs p-8 sm:rounded-3xl rounded-t-3xl shadow-2xl border text-center ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <div className="w-16 h-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">
+                <AlertTriangle size={32} />
+              </div>
+              <h3 className="text-xl font-bold mb-2">Bạn có chắc chắn?</h3>
+              <p className={`text-sm mb-8 ${isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                {resetAction === 'month' 
+                  ? `Dữ liệu của tháng ${format(currentMonth, 'MM/yyyy')} sẽ bị xoá vĩnh viễn.` 
+                  : 'Tất cả dữ liệu (ngoại trừ các tháng đã lưu) sẽ bị xoá vĩnh viễn.'}
+              </p>
+              <div className="flex flex-col gap-2">
+                <button 
+                  onClick={resetAction === 'month' ? handleResetMonth : handleResetAll}
+                  className="w-full py-3 bg-red-600 text-white rounded-xl font-bold hover:bg-red-700 transition-all"
+                >
+                  Xác nhận xoá
+                </button>
+                <button 
+                  onClick={() => setIsConfirmResetOpen(false)}
+                  className={`w-full py-3 rounded-xl font-bold transition-all ${isDarkMode ? 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'}`}
+                >
+                  Hủy
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Theme Selection Modal */}
+      <AnimatePresence>
+        {isThemeModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsThemeModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: "100%", opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: "100%", opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-sm p-6 sm:rounded-3xl rounded-t-3xl shadow-2xl border ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <button 
+                onClick={() => setIsThemeModalOpen(false)}
+                className="absolute top-4 right-4 p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl transition-colors"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="mb-6">
+                <h3 className="text-xl font-bold flex items-center gap-2">
+                  <Palette className={currentTheme.primary} size={24} />
+                  Chọn chủ đề màu
+                </h3>
+                <p className={`text-sm mt-1 ${isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}`}>Cá nhân hóa giao diện ứng dụng của bạn.</p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3">
+                {(Object.keys(themeClasses) as Array<keyof typeof themeClasses>).map((color) => (
+                  <button
+                    key={color}
+                    onClick={() => {
+                      setThemeColor(color);
+                      setIsThemeModalOpen(false);
+                    }}
+                    className={`flex items-center justify-between p-4 rounded-2xl border transition-all ${
+                      themeColor === color 
+                        ? `${isDarkMode ? 'bg-neutral-800 border-' + color + '-500' : 'bg-neutral-50 border-' + color + '-500'} ring-2 ring-${color}-500/20`
+                        : `${isDarkMode ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800' : 'bg-white border-neutral-100 hover:bg-neutral-50'}`
+                    }`}
+                    style={{
+                      borderColor: themeColor === color ? (color === 'blue' ? '#3b82f6' : color === 'green' ? '#10b981' : color === 'purple' ? '#a855f7' : color === 'rose' ? '#e11d48' : '#f59e0b') : undefined
+                    }}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className={`w-8 h-8 rounded-full shadow-sm ${themeClasses[color].bg}`} />
+                      <span className={`font-bold capitalize ${themeColor === color ? themeClasses[color].primary : ''}`}>
+                        {color === 'blue' ? 'Xanh dương' : color === 'green' ? 'Xanh lá' : color === 'purple' ? 'Tím' : color === 'rose' ? 'Hồng' : 'Vàng'}
+                      </span>
+                    </div>
+                    {themeColor === color && (
+                      <CheckCircle2 size={20} className={themeClasses[color].primary} />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Basic Salary Modal */}
+      <AnimatePresence>
+        {isSalaryModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsSalaryModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-md p-6 rounded-3xl shadow-2xl border max-h-[90vh] overflow-y-auto ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <button 
+                onClick={() => setIsSalaryModalOpen(false)}
+                className="absolute top-4 right-4 p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl transition-colors"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="mb-6">
+                <h3 className="text-xl font-bold flex items-center gap-2">
+                  <Calculator className={currentTheme.primary} size={24} />
+                  Lương cơ bản
+                </h3>
+                <p className={`text-sm mt-1 ${isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}`}>Nhập mức lương cơ bản để tính toán các loại đơn giá.</p>
+              </div>
+
+              <div className="space-y-6">
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={basicSalary}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '' || /^[0-9]*$/.test(val)) {
+                        setBasicSalary(val);
+                      }
+                    }}
+                    placeholder="Nhập lương cơ bản..."
+                    className={`w-full px-4 py-4 rounded-2xl border font-bold text-2xl transition-all outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 ' + currentTheme.primary + ' focus:border-' + themeColor + '-500' : 'bg-white border-neutral-200 ' + currentTheme.primary + ' focus:border-' + themeColor + '-400'}`}
+                  />
+                  <span className={`absolute right-4 top-1/2 -translate-y-1/2 text-sm font-mono font-bold ${currentTheme.accent}`}>VNĐ</span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 p-4 rounded-2xl bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-100 dark:border-neutral-700">
+                  <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest mb-2">Đơn giá chi tiết (/giờ)</p>
+                  {[
+                    { label: 'Hành chính (100%)', value: currentRates.hanh_chinh },
+                    { label: 'Phụ cấp đêm (130%)', value: currentRates.phu_cap_dem },
+                    { label: 'Tăng ca (150%)', value: currentRates.tang_ca },
+                    { label: 'TC thêm ngày (210%)', value: currentRates.tang_ca_ngay_them },
+                    { label: 'Tăng ca đêm (200%)', value: currentRates.tang_ca_dem },
+                    { label: 'TC Chủ Nhật (270%)', value: currentRates.tang_ca_cn },
+                  ].map((rate, i) => (
+                    <div key={i} className="flex justify-between items-center py-1.5 border-b last:border-0 border-neutral-100 dark:border-neutral-700">
+                      <span className="text-xs text-neutral-500">{rate.label}</span>
+                      <span className="text-sm font-mono font-bold text-neutral-700 dark:text-neutral-300">{formatCurrency(rate.value)}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <button 
+                  onClick={() => setIsSalaryModalOpen(false)}
+                  className={`w-full py-4 text-white rounded-2xl font-bold shadow-lg transition-all ${currentTheme.bg} ${currentTheme.hover} ${currentTheme.shadow}`}
+                >
+                  Hoàn tất
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Fixed Allowance Modal */}
+      <AnimatePresence>
+        {isAllowanceModalOpen && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsAllowanceModalOpen(false)}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+            />
+            <motion.div 
+              initial={{ y: 20, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 20, opacity: 0 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className={`relative w-full max-w-md p-6 rounded-3xl shadow-2xl border max-h-[90vh] overflow-y-auto ${isDarkMode ? 'bg-neutral-900 border-neutral-800' : 'bg-white border-neutral-100'}`}
+            >
+              <button 
+                onClick={() => setIsAllowanceModalOpen(false)}
+                className="absolute top-4 right-4 p-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-xl transition-colors"
+              >
+                <X size={20} />
+              </button>
+
+              <div className="mb-6">
+                <h3 className="text-xl font-bold flex items-center gap-2">
+                  <Info className={currentTheme.primary} size={24} />
+                  Phụ cấp cố định
+                </h3>
+                <p className={`text-sm mt-1 ${isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}`}>Số tiền này sẽ được tự động cộng vào tổng thu nhập mỗi tháng.</p>
+              </div>
+
+              <div className="space-y-6">
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={allowanceAmount}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === '' || /^[0-9]*$/.test(val)) {
+                        setAllowanceAmount(val);
+                      }
+                    }}
+                    placeholder="Nhập số tiền..."
+                    className={`w-full px-4 py-4 rounded-2xl border font-bold text-2xl transition-all outline-none ${isDarkMode ? 'bg-neutral-800 border-neutral-700 ' + currentTheme.primary + ' focus:border-' + themeColor + '-500' : 'bg-white border-neutral-200 ' + currentTheme.primary + ' focus:border-' + themeColor + '-400'}`}
+                  />
+                  <span className={`absolute right-4 top-1/2 -translate-y-1/2 text-sm font-mono font-bold ${currentTheme.accent}`}>VNĐ</span>
+                </div>
+
+                <button 
+                  onClick={() => setIsAllowanceModalOpen(false)}
+                  className={`w-full py-4 text-white rounded-2xl font-bold shadow-lg transition-all ${currentTheme.bg} ${currentTheme.hover} ${currentTheme.shadow}`}
+                >
+                  Hoàn tất
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Notifications */}
+      <div className="fixed bottom-6 right-6 z-[100] flex flex-col gap-3 pointer-events-none">
+        <AnimatePresence>
+          {notifications.map((notif) => (
+            <motion.div
+              key={notif.id}
+              initial={{ opacity: 0, x: 50, scale: 0.9 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 50, scale: 0.9 }}
+              className={`pointer-events-auto flex items-center gap-3 p-4 rounded-2xl shadow-xl border max-w-xs backdrop-blur-md ${
+                isDarkMode 
+                  ? 'bg-neutral-800/90 border-neutral-700 text-white' 
+                  : 'bg-white/90 border-neutral-100 text-neutral-900'
+              }`}
+            >
+              <div className={`p-2 rounded-xl shrink-0 ${
+                notif.type === 'warning' ? 'bg-amber-100 text-amber-600' : `${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`
+              }`}>
+                {notif.icon}
+              </div>
+              <div className="flex-1">
+                <p className="text-xs font-bold leading-tight">{notif.message}</p>
+              </div>
+              <button 
+                onClick={() => setNotifications(prev => prev.filter(n => n.id !== notif.id))}
+                className="p-1 hover:bg-neutral-200 dark:hover:bg-neutral-700 rounded-lg transition-colors"
+              >
+                <X size={14} className="text-neutral-400" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }
