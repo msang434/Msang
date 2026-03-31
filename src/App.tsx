@@ -4,8 +4,10 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import { Calculator, Clock, Moon, Sun, Calendar as CalendarIcon, DollarSign, Info, ChevronLeft, ChevronRight, CheckCircle2, XCircle, X, RotateCcw, Save, Trash2, AlertTriangle, Bell, Palette } from 'lucide-react';
+import { Calculator, Clock, Moon, Sun, Calendar as CalendarIcon, DollarSign, Info, ChevronLeft, ChevronRight, CheckCircle2, XCircle, X, RotateCcw, Save, Trash2, AlertTriangle, Bell, Palette, MessageSquare, Send, Bot, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { GoogleGenAI } from "@google/genai";
+import ReactMarkdown from 'react-markdown';
 import { 
   BarChart, 
   Bar, 
@@ -225,6 +227,118 @@ export default function App() {
   const [isAllowanceModalOpen, setIsAllowanceModalOpen] = useState(false);
   const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
   const [resetAction, setResetAction] = useState<'all' | 'month' | null>(null);
+
+  // AI Chat State
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isChatSidebarOpen, setIsChatSidebarOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [messages, setMessages] = useState<{ role: 'user' | 'assistant', content: string, timestamp?: string }[]>(() => {
+    const saved = localStorage.getItem('chat_history');
+    return saved ? JSON.parse(saved) : [
+      { role: 'assistant', content: 'Chào bạn! Tôi là trợ lý AI của Công Cụ Tính Lương. Tôi có thể giúp gì cho bạn hôm nay? Bạn có thể hỏi về cách tính lương, các quy định tăng ca, hoặc nhờ tôi tóm tắt thu nhập của bạn.', timestamp: new Date().toISOString() }
+    ];
+  });
+  const [isTyping, setIsTyping] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+
+  useEffect(() => {
+    localStorage.setItem('chat_history', JSON.stringify(messages));
+  }, [messages]);
+
+  const handleSendMessage = async () => {
+    if (!chatInput.trim() || isTyping) return;
+
+    const userMessage = chatInput.trim();
+    setChatInput('');
+    setMessages(prev => [...prev, { role: 'user', content: userMessage, timestamp: new Date().toISOString() }]);
+    setIsTyping(true);
+    setUploadedFiles([]);
+
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      
+      const systemInstruction = `
+        Bạn là một trợ lý AI thông minh tích hợp trong ứng dụng "Công Cụ Tính Lương".
+        Ứng dụng này giúp người dùng theo dõi ngày công và tính lương tự động.
+        
+        Thông tin hiện tại của người dùng:
+        - Lương cơ bản: ${formatCurrency(parseFloat(basicSalary) || 0)}
+        - Phụ cấp cố định: ${formatCurrency(parseFloat(allowanceAmount) || 0)}
+        - Số ngày đã làm trong tháng này: ${workedCount} ngày
+        - Tổng thu nhập dự kiến tháng này: ${formatCurrency(monthlyTotals.finalTotal)}
+        - Tổng thu nhập tích lũy: ${formatCurrency(cumulativeStats.grandTotal)}
+        
+        Quy tắc tính lương trong app:
+        - Hành chính (100%): Lương cơ bản / 26 / 8
+        - Phụ cấp đêm (130%)
+        - Tăng ca (150%)
+        - Tăng ca đêm (200%)
+        - Tăng ca Chủ Nhật (270%)
+        - Tăng ca thêm ngày (210% - chỉ áp dụng cho ca ngày)
+        
+        Hãy trả lời các câu hỏi của người dùng một cách thân thiện, chuyên nghiệp và hữu ích bằng tiếng Việt.
+        Nếu người dùng hỏi về thu nhập, hãy sử dụng các con số thực tế ở trên để trả lời.
+      `;
+
+      // Filter out the initial welcome message and map to Gemini format
+      const history = messages
+        .filter((_, idx) => idx > 0) // Skip welcome message
+        .map(m => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: m.content }]
+        }));
+
+      const response = await ai.models.generateContent({
+        model: "gemini-3-flash-preview",
+        contents: [
+          ...history,
+          { role: 'user', parts: [{ text: userMessage }] }
+        ],
+        config: {
+          systemInstruction,
+          temperature: 0.7,
+          topP: 0.8,
+          topK: 40,
+        }
+      });
+
+      const aiResponse = response.text || "Xin lỗi, tôi gặp sự cố khi xử lý câu hỏi của bạn. Vui lòng thử lại sau.";
+      setMessages(prev => [...prev, { role: 'assistant', content: aiResponse, timestamp: new Date().toISOString() }]);
+    } catch (error) {
+      console.error("AI Chat Error:", error);
+      setMessages(prev => [...prev, { role: 'assistant', content: "Đã có lỗi xảy ra khi kết nối với trí tuệ nhân tạo. Vui lòng kiểm tra kết nối mạng.", timestamp: new Date().toISOString() }]);
+    } finally {
+      setIsTyping(false);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = () => {
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    setUploadedFiles(prev => [...prev, ...files]);
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      const files = Array.from(e.target.files);
+      setUploadedFiles(prev => [...prev, ...files]);
+    }
+  };
+
+  const removeFile = (index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+  };
 
   const [notifications, setNotifications] = useState<{ id: string; type: 'info' | 'warning'; message: string; icon: React.ReactNode }[]>([]);
 
@@ -490,7 +604,7 @@ export default function App() {
   const chartColors = useMemo(() => {
     const base = currentTheme.chart;
     return {
-      hc: base,
+      hc: Array.isArray(base) ? base[0] : base,
       pcd: themeColor === 'blue' ? '#6366f1' : '#6366f1', // Keep some variety but base on theme
       tc: themeColor === 'green' ? '#10b981' : '#10b981',
       tcnt: '#f59e0b',
@@ -643,37 +757,37 @@ export default function App() {
   ];
 
   return (
-    <div className={`min-h-screen transition-colors duration-300 font-sans p-3 sm:p-4 md:p-8 ${isDarkMode ? 'bg-neutral-900 text-white' : 'bg-neutral-50 text-neutral-900'}`}>
-      <div className="max-w-6xl mx-auto">
-        <header className="mb-6 sm:mb-8 flex flex-col items-center">
-          <div className="w-full flex flex-col sm:flex-row justify-between items-center gap-4 mb-6">
-            <div className="flex w-full sm:w-auto gap-2 sm:gap-3">
+    <div className={`min-h-screen transition-all duration-500 font-sans p-3 sm:p-4 md:p-8 gradient-bg text-white selection:bg-purple-500/30`}>
+      <div className="max-w-7xl mx-auto">
+        <header className="mb-8 sm:mb-12 flex flex-col items-center">
+          <div className="w-full flex flex-col sm:flex-row justify-between items-center gap-6 mb-8">
+            <div className="flex w-full sm:w-auto gap-3">
               <button 
                 onClick={() => setShift('day')}
-                className={`flex-1 sm:flex-none px-4 sm:px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${shift === 'day' ? (themeColor === 'amber' ? 'bg-orange-500 text-white border-orange-400' : currentTheme.bg + ' text-white ' + currentTheme.border) : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
+                className={`flex-1 sm:flex-none px-6 py-3 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg border backdrop-blur-md ${shift === 'day' ? 'gradient-primary text-white border-white/20' : 'glass text-white/60 border-white/10 hover:bg-white/10'}`}
               >
-                <Sun size={18} /> <span className="hidden xs:inline">Ca ngày</span><span className="xs:hidden">Ngày</span>
+                <Sun size={18} /> <span>Ca ngày</span>
               </button>
               <button 
                 onClick={() => setShift('night')}
-                className={`flex-1 sm:flex-none px-4 sm:px-6 py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${shift === 'night' ? (themeColor === 'blue' ? 'bg-indigo-600 text-white border-indigo-500' : currentTheme.secondary + ' text-white ' + currentTheme.border) : isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-500 border-neutral-200'}`}
+                className={`flex-1 sm:flex-none px-6 py-3 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg border backdrop-blur-md ${shift === 'night' ? 'gradient-primary text-white border-white/20' : 'glass text-white/60 border-white/10 hover:bg-white/10'}`}
               >
-                <Moon size={18} /> <span className="hidden xs:inline">Ca đêm</span><span className="xs:hidden">Đêm</span>
+                <Moon size={18} /> <span>Ca đêm</span>
               </button>
             </div>
             
-            <div className="flex w-full sm:w-auto justify-between sm:justify-end gap-2 sm:gap-3">
+            <div className="flex w-full sm:w-auto justify-between sm:justify-end gap-3">
               <div className="relative">
                 <button 
-                  className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+                  className="p-3 rounded-2xl glass text-white/80 border-white/10 hover:bg-white/10 transition-all shadow-lg"
                 >
-                  <Bell size={20} className="sm:w-6 sm:h-6" />
+                  <Bell size={22} />
                 </button>
                 {notifications.length > 0 && (
                   <motion.span 
                     initial={{ scale: 0 }}
                     animate={{ scale: 1 }}
-                    className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-red-500 text-white text-[8px] sm:text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-white dark:border-neutral-900"
+                    className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#0f172a]"
                   >
                     {notifications.length}
                   </motion.span>
@@ -681,40 +795,40 @@ export default function App() {
               </div>
               <button 
                 onClick={handleToggleSaveMonth}
-                className={`flex-1 sm:flex-none px-3 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${isCurrentMonthSaved ? `${currentTheme.bg} text-white border-transparent ${currentTheme.hover}` : isDarkMode ? 'bg-neutral-800 text-neutral-300 border-neutral-700 hover:bg-neutral-700' : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50'}`}
+                className={`flex-1 sm:flex-none px-5 py-3 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-lg border ${isCurrentMonthSaved ? 'gradient-accent text-white border-white/20' : 'glass text-white/80 border-white/10 hover:bg-white/10'}`}
               >
-                <Save size={16} className="sm:w-[18px] sm:h-[18px]" /> {isCurrentMonthSaved ? 'Đã lưu' : 'Lưu tháng'}
+                <Save size={18} /> {isCurrentMonthSaved ? 'Đã lưu' : 'Lưu tháng'}
               </button>
               <button 
                 onClick={() => setIsResetModalOpen(true)}
-                className={`p-2.5 sm:px-4 sm:py-2.5 rounded-2xl text-sm font-bold transition-all flex items-center justify-center gap-2 shadow-sm border ${isDarkMode ? 'bg-neutral-800 text-red-400 border-neutral-700 hover:bg-neutral-700' : 'bg-white text-red-500 border-neutral-200 hover:bg-neutral-50'}`}
+                className="p-3 px-5 rounded-2xl glass text-red-400 border-white/10 hover:bg-red-500/10 transition-all shadow-lg font-bold flex items-center gap-2"
               >
                 <RotateCcw size={18} /> <span className="hidden sm:inline">Reset</span>
               </button>
               <button 
                 onClick={() => setIsThemeModalOpen(true)}
-                className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-neutral-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+                className="p-3 rounded-2xl glass text-white/80 border-white/10 hover:bg-white/10 transition-all shadow-lg"
               >
-                <Palette size={20} className={`sm:w-6 sm:h-6 ${currentTheme.primary}`} />
+                <Palette size={22} className={currentTheme.primary} />
               </button>
               <button 
                 onClick={() => setIsDarkMode(!isDarkMode)}
-                className={`p-2.5 sm:p-3 rounded-2xl shadow-sm transition-all border ${isDarkMode ? 'bg-neutral-800 text-yellow-400 border-neutral-700' : 'bg-white text-neutral-600 border-neutral-200'}`}
+                className="p-3 rounded-2xl glass text-white/80 border-white/10 hover:bg-white/10 transition-all shadow-lg"
               >
-                {isDarkMode ? <Sun size={20} className="sm:w-6 sm:h-6" /> : <Moon size={20} className="sm:w-6 sm:h-6" />}
+                {isDarkMode ? <Sun size={22} className="text-yellow-400" /> : <Moon size={22} className="text-blue-400" />}
               </button>
             </div>
           </div>
 
-          <div className="w-full flex justify-center mb-6">
+          <div className="w-full flex justify-center mb-8">
             <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
+              whileHover={{ scale: 1.05, y: -5 }}
+              whileTap={{ scale: 0.95 }}
               onClick={() => setIsCumulativeModalOpen(true)}
-              className={`px-8 py-4 rounded-3xl shadow-lg flex flex-col items-center gap-1 transition-all border ${isDarkMode ? 'bg-neutral-800 border-neutral-700 hover:bg-neutral-700' : 'bg-white border-neutral-100 hover:bg-neutral-50'}`}
+              className="px-10 py-6 rounded-[32px] glass-card shadow-2xl flex flex-col items-center gap-2 transition-all border border-white/10 hover:border-white/20"
             >
-              <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-400">Tổng thu nhập tích lũy</span>
-              <span className={`text-2xl font-black font-mono ${currentTheme.primary}`}>
+              <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40">Tổng thu nhập tích lũy</span>
+              <span className="text-3xl font-black font-mono bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
                 {formatCurrency(cumulativeStats.grandTotal)}
               </span>
               <div className="flex items-center gap-2 mt-1">
@@ -729,64 +843,64 @@ export default function App() {
           <motion.div 
             initial={{ opacity: 0, y: -20 }}
             animate={{ opacity: 1, y: 0 }}
-            className={`inline-flex items-center justify-center p-3 rounded-2xl shadow-sm mb-4 ${isDarkMode ? 'bg-neutral-800' : 'bg-white'}`}
+            className="inline-flex items-center justify-center p-4 rounded-3xl glass mb-6 border border-white/10"
           >
-            <Calculator className={`${currentTheme.primary} mr-3`} size={32} />
-            <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Công Cụ Tính Lương</h1>
+            <Calculator className="text-blue-400 mr-3" size={36} />
+            <h1 className="text-3xl md:text-4xl font-black tracking-tight bg-gradient-to-r from-white to-white/60 bg-clip-text text-transparent">Công Cụ Tính Lương</h1>
           </motion.div>
-          <p className={isDarkMode ? 'text-neutral-400' : 'text-neutral-500'}>Quản lý ngày công và tính toán thu nhập tự động</p>
+          <p className="text-white/60 font-medium">Quản lý ngày công và tính toán thu nhập tự động</p>
         </header>
 
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-10">
           {/* Left Column: Calendar */}
           <motion.section 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="xl:col-span-1 space-y-6 order-1"
+            className="xl:col-span-1 space-y-8 order-1"
           >
-            <div className={`p-6 rounded-3xl shadow-sm border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}>
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-lg font-semibold flex items-center">
-                  <CalendarIcon className={`mr-2 ${currentTheme.primary}`} size={20} />
+            <div className="p-8 rounded-[32px] glass shadow-2xl border border-white/10">
+              <div className="flex items-center justify-between mb-8">
+                <h2 className="text-xl font-bold flex items-center gap-3">
+                  <CalendarIcon className="text-blue-400" size={24} />
                   Lịch làm việc
                 </h2>
-                <div className="flex items-center gap-2">
-                  <button onClick={prevMonth} className="p-1 hover:bg-neutral-100 rounded-lg transition-colors">
+                <div className="flex items-center gap-3">
+                  <button onClick={prevMonth} className="p-2 glass hover:bg-white/10 rounded-xl transition-all">
                     <ChevronLeft size={20} />
                   </button>
-                  <button onClick={goToToday} className={`text-xs font-medium px-2 py-1 rounded-lg transition-colors ${isDarkMode ? 'hover:bg-neutral-700 text-neutral-400' : 'hover:bg-neutral-100 text-neutral-600'}`}>
+                  <button onClick={goToToday} className="text-xs font-bold px-3 py-2 glass hover:bg-white/10 rounded-xl transition-all text-white/80">
                     Hôm nay
                   </button>
-                  <button onClick={nextMonth} className="p-1 hover:bg-neutral-100 rounded-lg transition-colors">
+                  <button onClick={nextMonth} className="p-2 glass hover:bg-white/10 rounded-xl transition-all">
                     <ChevronRight size={20} />
                   </button>
                 </div>
               </div>
 
-              <div className="text-center mb-4 flex items-center justify-center gap-2">
-                <span className="text-sm font-bold uppercase tracking-widest text-neutral-400">
+              <div className="text-center mb-6 flex items-center justify-center gap-3">
+                <span className="text-sm font-black uppercase tracking-[0.2em] text-white/40">
                   {format(currentMonth, 'MMMM yyyy', { locale: vi })}
                 </span>
                 {isCurrentMonthSaved && (
                   <motion.span 
                     initial={{ scale: 0 }}
                     animate={{ scale: 1 }}
-                    className="px-2 py-0.5 rounded-full bg-green-100 text-green-600 text-[10px] font-bold flex items-center gap-1"
+                    className="px-3 py-1 rounded-full gradient-accent text-white text-[10px] font-bold flex items-center gap-1.5 shadow-lg"
                   >
-                    <Save size={10} /> Đã lưu
+                    <Save size={12} /> Đã lưu
                   </motion.span>
                 )}
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2 mb-2">
+              <div className="grid grid-cols-7 gap-2 mb-4">
                 {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map(day => (
-                  <div key={day} className="text-[10px] font-bold text-neutral-300 text-center py-1">
+                  <div key={day} className="text-[10px] font-black text-white/20 text-center py-1 uppercase tracking-widest">
                     {day}
                   </div>
                 ))}
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+              <div className="grid grid-cols-7 gap-2">
                 {daysInMonth.map((day, idx) => {
                   const dateStr = format(day, 'yyyy-MM-dd');
                   const { start, end } = payrollRange;
@@ -797,7 +911,7 @@ export default function App() {
                   if (!isInRange) return (
                     <div 
                       key={idx} 
-                      className={`aspect-square rounded-xl flex items-center justify-center text-xs opacity-20 ${isDarkMode ? 'text-neutral-600' : 'text-neutral-300'}`}
+                      className="aspect-square rounded-2xl flex items-center justify-center text-xs opacity-10 text-white"
                     >
                       {format(day, 'd')}
                     </div>
@@ -808,9 +922,9 @@ export default function App() {
                       key={idx}
                       onClick={() => handleDayClick(day)}
                       className={`
-                        aspect-square rounded-xl flex flex-col items-center justify-center text-sm transition-all relative
+                        aspect-square rounded-2xl flex flex-col items-center justify-center text-sm transition-all relative border border-transparent
                         ${(() => {
-                          if (status === 'off') return 'bg-red-500 text-white shadow-md shadow-red-100';
+                          if (status === 'off') return 'bg-red-500 text-white shadow-lg shadow-red-500/20';
                           if (status === 'work') {
                             const isSunday = day.getDay() === 0;
                             const parseValue = (val: string) => {
@@ -822,35 +936,35 @@ export default function App() {
                                              parseValue(dayData.h_300);
                             
                             if (isSunday) {
-                              if (totalPaid > 8) return currentTheme.secondary + ' text-white shadow-md opacity-90';
-                              return currentTheme.bg + ' text-white shadow-md opacity-80';
+                              if (totalPaid > 8) return 'gradient-primary text-white shadow-lg shadow-purple-500/20';
+                              return 'bg-purple-500/80 text-white shadow-lg shadow-purple-500/10';
                             } else {
-                              if (totalPaid > 9) return currentTheme.secondary + ' text-white shadow-md';
-                              return currentTheme.bg + ' text-white shadow-md';
+                              if (totalPaid > 9) return 'gradient-primary text-white shadow-lg shadow-blue-500/20';
+                              return 'bg-blue-500/80 text-white shadow-lg shadow-blue-500/10';
                             }
                           }
-                          return isDarkMode ? 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300' : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-600';
+                          return 'glass hover:bg-white/10 text-white/60';
                         })()}
-                        ${isToday(day) && status === 'none' ? `border-2 ${currentTheme.primary.replace('text-', 'border-')}` : ''}
+                        ${isToday(day) && status === 'none' ? 'border-white/40 bg-white/5' : ''}
                       `}
                     >
-                      <span className="font-medium">{format(day, 'd')}</span>
+                      <span className="font-bold">{format(day, 'd')}</span>
                       {status === 'work' && (
                         <motion.div 
                           initial={{ scale: 0 }}
                           animate={{ scale: 1 }}
-                          className="absolute top-1 left-1"
+                          className="absolute top-1.5 left-1.5"
                         >
-                          <CheckCircle2 size={10} />
+                          <CheckCircle2 size={12} />
                         </motion.div>
                       )}
                       {status === 'off' && (
                         <motion.div 
                           initial={{ scale: 0 }}
                           animate={{ scale: 1 }}
-                          className="absolute top-1 left-1"
+                          className="absolute top-1.5 left-1.5"
                         >
-                          <XCircle size={10} />
+                          <XCircle size={12} />
                         </motion.div>
                       )}
                     </button>
@@ -858,28 +972,34 @@ export default function App() {
                 })}
               </div>
 
-              <div className="mt-6 pt-6 border-t border-neutral-50 flex flex-col gap-3">
+              <div className="mt-8 pt-8 border-t border-white/10 flex flex-col gap-4">
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-neutral-500">Ngày làm trong tháng:</span>
-                  <span className={`text-lg font-bold ${currentTheme.primary}`}>{workedCount} ngày</span>
+                  <span className="text-sm font-medium text-white/40 uppercase tracking-wider">Ngày làm trong tháng:</span>
+                  <span className="text-2xl font-black bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">{workedCount} ngày</span>
                 </div>
                 
                 {/* Legend */}
-                <div className="grid grid-cols-2 gap-y-2 gap-x-4 mt-1">
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className={`w-2.5 h-2.5 rounded-full ${currentTheme.bg}`} /> {shift === 'night' ? presets['night_9h'].label : presets['day_9h'].label} Thường
+                <div className="grid grid-cols-2 gap-y-3 gap-x-4 mt-2">
+                  <div className="flex items-center gap-2.5 text-[10px] font-black uppercase tracking-widest text-white/30">
+                    <div className="w-3 h-3 rounded-full bg-blue-500/80" /> {shift === 'night' ? presets['night_9h'].label : presets['day_9h'].label} Thường
                   </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className={`w-2.5 h-2.5 rounded-full ${currentTheme.secondary}`} /> {shift === 'night' ? presets['night_11.5h'].label : presets['day_11.5h'].label} Tăng ca
+                  <div className="flex items-center gap-2.5 text-[10px] font-black uppercase tracking-widest text-white/30">
+                    <div className="w-3 h-3 rounded-full gradient-primary" /> {shift === 'night' ? presets['night_11.5h'].label : presets['day_11.5h'].label} Tăng ca
                   </div>
-                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-tight text-neutral-400">
-                    <div className="w-2.5 h-2.5 rounded-full bg-red-500" /> Ngày nghỉ
+                  <div className="flex items-center gap-2.5 text-[10px] font-black uppercase tracking-widest text-white/30">
+                    <div className="w-3 h-3 rounded-full bg-purple-500/80" /> CN {presets['sun_9h'].label} (Thường)
+                  </div>
+                  <div className="flex items-center gap-2.5 text-[10px] font-black uppercase tracking-widest text-white/30">
+                    <div className="w-3 h-3 rounded-full gradient-primary opacity-90" /> CN {presets['sun_11.5h'].label} (Tăng ca)
+                  </div>
+                  <div className="flex items-center gap-2.5 text-[10px] font-black uppercase tracking-widest text-white/30">
+                    <div className="w-3 h-3 rounded-full bg-red-500" /> Ngày nghỉ
                   </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-neutral-100 dark:bg-neutral-700/50 text-xs text-neutral-500 flex items-center gap-2">
-                  <Info size={14} />
-                  <span>Chọn ngày trên lịch để nhập giờ làm</span>
+                <div className="p-4 rounded-2xl glass-card text-xs text-white/40 flex items-center gap-3 border border-white/5">
+                  <Info size={16} className="text-blue-400" />
+                  <span className="font-medium">Chọn ngày trên lịch để nhập giờ làm</span>
                 </div>
               </div>
             </div>
@@ -889,72 +1009,72 @@ export default function App() {
           <motion.section 
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
-            className={`xl:col-span-1 p-6 rounded-3xl shadow-sm border h-fit order-3 xl:order-2 ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}
+            className="xl:col-span-1 p-8 rounded-[32px] glass shadow-2xl border border-white/10 h-fit order-3 xl:order-2"
           >
-            <h2 className="text-lg font-semibold flex items-center mb-6">
-              <DollarSign className={`mr-2 ${currentTheme.primary}`} size={20} />
+            <h2 className="text-xl font-bold flex items-center gap-3 mb-8">
+              <DollarSign className="text-blue-400" size={24} />
               Cài đặt lương & phụ cấp
             </h2>
             
-            <div className="space-y-4">
+            <div className="space-y-6">
               <button 
                 onClick={() => setIsSalaryModalOpen(true)}
-                className={`w-full p-5 rounded-3xl space-y-3 border text-left transition-all hover:scale-[1.02] active:scale-[0.98] ${isDarkMode ? currentTheme.darkBg + ' ' + currentTheme.darkBorder : currentTheme.lightBg + ' ' + currentTheme.border}`}
+                className="w-full p-6 rounded-[32px] space-y-4 glass-card border border-white/10 text-left transition-all hover:scale-[1.02] active:scale-[0.98] hover:bg-white/5"
               >
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Calculator className={currentTheme.accent} size={18} />
-                    <span className={`text-sm font-bold ${isDarkMode ? 'text-white' : 'text-neutral-800'}`}>Lương cơ bản</span>
+                  <div className="flex items-center gap-3">
+                    <Calculator className="text-blue-400" size={20} />
+                    <span className="text-sm font-black uppercase tracking-widest text-white/80">Lương cơ bản</span>
                   </div>
-                  <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${isDarkMode ? currentTheme.darkBadge : currentTheme.badge}`}>Chỉnh sửa</span>
+                  <span className="text-[10px] font-black uppercase px-3 py-1 rounded-full gradient-primary text-white shadow-lg">Chỉnh sửa</span>
                 </div>
                 
-                <div className="flex items-baseline gap-1">
-                  <span className={`text-2xl font-black ${currentTheme.primary}`}>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-black text-white">
                     {formatCurrency(parseFloat(basicSalary) || 0).replace(' VNĐ', '')}
                   </span>
-                  <span className={`text-xs font-mono font-bold ${currentTheme.accent}`}>VNĐ</span>
+                  <span className="text-xs font-black text-white/40 tracking-widest">VNĐ</span>
                 </div>
 
-                <div className={`grid grid-cols-2 gap-x-4 gap-y-1 pt-2 border-t ${isDarkMode ? 'border-white/10' : 'border-black/5'}`}>
-                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                <div className="grid grid-cols-2 gap-x-6 gap-y-2 pt-4 border-t border-white/10">
+                  <div className="flex justify-between text-[10px] font-black text-white/30 uppercase tracking-widest">
                     <span>HC:</span>
-                    <span>{formatCurrency(currentRates.hanh_chinh)}/h</span>
+                    <span className="text-white/60">{formatCurrency(currentRates.hanh_chinh)}/h</span>
                   </div>
-                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                  <div className="flex justify-between text-[10px] font-black text-white/30 uppercase tracking-widest">
                     <span>Đêm:</span>
-                    <span>{formatCurrency(currentRates.phu_cap_dem)}/h</span>
+                    <span className="text-white/60">{formatCurrency(currentRates.phu_cap_dem)}/h</span>
                   </div>
-                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                  <div className="flex justify-between text-[10px] font-black text-white/30 uppercase tracking-widest">
                     <span>TC:</span>
-                    <span>{formatCurrency(currentRates.tang_ca)}/h</span>
+                    <span className="text-white/60">{formatCurrency(currentRates.tang_ca)}/h</span>
                   </div>
-                  <div className="flex justify-between text-[9px] font-bold text-neutral-400 uppercase">
+                  <div className="flex justify-between text-[10px] font-black text-white/30 uppercase tracking-widest">
                     <span>TC Đêm:</span>
-                    <span>{formatCurrency(currentRates.tang_ca_dem)}/h</span>
+                    <span className="text-white/60">{formatCurrency(currentRates.tang_ca_dem)}/h</span>
                   </div>
                 </div>
               </button>
 
               <button 
                 onClick={() => setIsAllowanceModalOpen(true)}
-                className={`w-full p-5 rounded-3xl space-y-3 border text-left transition-all hover:scale-[1.02] active:scale-[0.98] ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-neutral-50 border-neutral-100'}`}
+                className="w-full p-6 rounded-[32px] space-y-4 glass-card border border-white/10 text-left transition-all hover:scale-[1.02] active:scale-[0.98] hover:bg-white/5"
               >
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Info className="text-neutral-400" size={18} />
-                    <span className={`text-sm font-bold ${isDarkMode ? 'text-neutral-300' : 'text-neutral-800'}`}>Phụ cấp cố định</span>
+                  <div className="flex items-center gap-3">
+                    <Info className="text-white/40" size={20} />
+                    <span className="text-sm font-black uppercase tracking-widest text-white/80">Phụ cấp cố định</span>
                   </div>
-                  <span className="text-[10px] font-bold text-neutral-400 uppercase bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded-full">Chỉnh sửa</span>
+                  <span className="text-[10px] font-black uppercase text-white/40 glass px-3 py-1 rounded-full border border-white/10">Chỉnh sửa</span>
                 </div>
                 
-                <div className="flex items-baseline gap-1">
-                  <span className={`text-2xl font-black ${isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-black text-white">
                     {formatCurrency(parseFloat(allowanceAmount) || 0).replace(' VNĐ', '')}
                   </span>
-                  <span className="text-xs text-neutral-400 font-mono font-bold">VNĐ</span>
+                  <span className="text-xs font-black text-white/40 tracking-widest">VNĐ</span>
                 </div>
-                <p className="text-[10px] text-neutral-400 font-medium italic">Tự động cộng vào tổng thu nhập hàng tháng</p>
+                <p className="text-[10px] text-white/30 font-bold uppercase tracking-widest italic">Tự động cộng vào tổng thu nhập</p>
               </button>
             </div>
           </motion.section>
@@ -963,14 +1083,14 @@ export default function App() {
           <motion.section 
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
-            className="xl:col-span-1 space-y-6 order-2 xl:order-3"
+            className="xl:col-span-1 space-y-8 order-2 xl:order-3"
           >
-            <div className={`p-6 rounded-3xl shadow-sm border ${isDarkMode ? 'bg-neutral-800 border-neutral-700' : 'bg-white border-neutral-100'}`}>
-              <h2 className="text-lg font-semibold mb-6 flex items-center">
-                <DollarSign className={`mr-2 ${currentTheme.primary}`} size={20} />
+            <div className="p-8 rounded-[32px] glass shadow-2xl border border-white/10">
+              <h2 className="text-xl font-bold mb-8 flex items-center gap-3">
+                <DollarSign className="text-blue-400" size={24} />
                 Chi tiết thu nhập
               </h2>
-              <div className="space-y-4">
+              <div className="space-y-5">
                 {[
                   { label: 'Tiền Hành chính', value: monthlyTotals.t_hc },
                   { label: 'Tiền Phụ cấp đêm', value: monthlyTotals.t_pcd },
@@ -980,34 +1100,34 @@ export default function App() {
                   { label: 'Tiền TC Chủ Nhật (270%)', value: monthlyTotals.t_300 },
                   { label: 'Phụ cấp cố định', value: monthlyTotals.currentAllowance, isFixed: true },
                 ].filter(item => item.visible !== false).map((item, index) => (
-                  <div key={index} className={`flex justify-between items-center py-2 border-b last:border-0 ${isDarkMode ? 'border-neutral-700' : 'border-neutral-50'}`}>
-                    <span className={isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}>{item.label}</span>
-                    <span className={`font-mono font-medium ${item.isFixed ? currentTheme.primary : isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
+                  <div key={index} className="flex justify-between items-center py-3 border-b border-white/5 last:border-0">
+                    <span className="text-sm font-medium text-white/60">{item.label}</span>
+                    <span className={`font-mono font-bold text-lg ${item.isFixed ? 'text-blue-400' : 'text-white'}`}>
                       {formatCurrency(item.value)}
                     </span>
                   </div>
                 ))}
                 
-                <div className={`flex justify-between items-center py-2 border-b ${isDarkMode ? 'border-neutral-700' : 'border-neutral-50'}`}>
-                  <span className={isDarkMode ? 'text-neutral-400' : 'text-neutral-600'}>Tổng số giờ làm</span>
-                  <span className={`font-mono font-bold ${isDarkMode ? 'text-white' : 'text-neutral-900'}`}>
-                    {monthlyTotals.totalHours} giờ
+                <div className="flex justify-between items-center py-4 border-t border-white/10 mt-4">
+                  <span className="text-sm font-black uppercase tracking-widest text-white/40">Tổng số giờ làm</span>
+                  <span className="font-mono font-black text-2xl text-white">
+                    {monthlyTotals.totalHours} <span className="text-xs text-white/40">giờ</span>
                   </span>
                 </div>
               </div>
 
               {chartData.length > 0 && (
-                <div className="mt-8">
-                  <h3 className={`text-sm font-bold uppercase tracking-wider mb-4 ${isDarkMode ? 'text-neutral-500' : 'text-neutral-400'}`}>
+                <div className="mt-10">
+                  <h3 className="text-[10px] font-black uppercase tracking-[0.2em] mb-6 text-white/30">
                     Biểu đồ phân bổ thu nhập
                   </h3>
                   <div className="h-64 sm:h-72 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartData} margin={{ top: 20, right: 10, left: 10, bottom: 40 }}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isDarkMode ? '#333' : '#eee'} />
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
                         <XAxis 
                           dataKey="name" 
-                          tick={{ fontSize: 9, fill: isDarkMode ? '#999' : '#666' }}
+                          tick={{ fontSize: 9, fill: 'rgba(255,255,255,0.4)', fontWeight: 700 }}
                           axisLine={false}
                           tickLine={false}
                           interval={0}
@@ -1016,16 +1136,18 @@ export default function App() {
                         />
                         <YAxis hide />
                         <Tooltip 
+                          cursor={{ fill: 'rgba(255,255,255,0.05)' }}
                           formatter={(value: number) => [formatCurrency(value), 'Số tiền']}
                           contentStyle={{ 
-                            backgroundColor: isDarkMode ? '#171717' : '#fff', 
-                            borderColor: isDarkMode ? '#333' : '#eee',
-                            borderRadius: '12px',
+                            backgroundColor: 'rgba(15, 23, 42, 0.9)', 
+                            borderColor: 'rgba(255,255,255,0.1)',
+                            borderRadius: '16px',
                             fontSize: '12px',
-                            color: isDarkMode ? '#fff' : '#000'
+                            color: '#fff',
+                            backdropFilter: 'blur(10px)'
                           }}
                         />
-                        <Bar dataKey="value" radius={[6, 6, 0, 0]} barSize={30}>
+                        <Bar dataKey="value" radius={[8, 8, 0, 0]} barSize={32}>
                           {chartData.map((entry, index) => (
                             <Cell key={`cell-${index}`} fill={entry.color} />
                           ))}
@@ -1039,24 +1161,24 @@ export default function App() {
 
             <motion.div 
               layout
-              className={`${currentTheme.bg} p-8 rounded-3xl shadow-lg ${currentTheme.shadow} text-white relative overflow-hidden`}
+              className="gradient-primary p-10 rounded-[40px] shadow-2xl text-white relative overflow-hidden group"
             >
               <div className="relative z-10">
-                <p className="opacity-80 text-sm font-medium uppercase tracking-wider mb-2">Tổng lương tháng {format(currentMonth, 'MM')}</p>
+                <p className="text-white/60 text-xs font-black uppercase tracking-[0.2em] mb-3">Tổng lương tháng {format(currentMonth, 'MM')}</p>
                 <AnimatePresence mode="wait">
                   <motion.h3 
                     key={monthlyTotals.finalTotal}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="text-4xl font-bold tracking-tight"
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 1.1 }}
+                    className="text-5xl font-black tracking-tighter"
                   >
                     {formatCurrency(monthlyTotals.finalTotal)}
                   </motion.h3>
                 </AnimatePresence>
               </div>
-              <div className="absolute -right-8 -bottom-8 opacity-10">
-                <DollarSign size={160} />
+              <div className="absolute -right-12 -bottom-12 opacity-10 group-hover:scale-110 transition-transform duration-700">
+                <DollarSign size={200} />
               </div>
             </motion.div>
           </motion.section>
@@ -1065,6 +1187,208 @@ export default function App() {
         <footer className="mt-12 text-center text-neutral-400 text-sm">
           <p>© 2026 Công Cụ Tính Lương Tự Động • Dữ liệu lịch được lưu cục bộ</p>
         </footer>
+      </div>
+
+      {/* AI Chat Assistant */}
+      <div className="fixed bottom-8 right-8 z-[100]">
+        <AnimatePresence>
+          {isChatOpen && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 20, transformOrigin: 'bottom right' }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="absolute bottom-24 right-0 w-[90vw] sm:w-[600px] md:w-[800px] h-[750px] max-h-[80vh] rounded-[32px] shadow-2xl glass border border-white/20 flex overflow-hidden"
+            >
+              {/* Chat Sidebar (History) */}
+              <AnimatePresence>
+                {isChatSidebarOpen && (
+                  <motion.div
+                    initial={{ width: 0, opacity: 0 }}
+                    animate={{ width: 260, opacity: 1 }}
+                    exit={{ width: 0, opacity: 0 }}
+                    className="h-full glass-dark border-r border-white/10 flex flex-col overflow-hidden shrink-0"
+                  >
+                    <div className="p-6 border-b border-white/10 flex items-center justify-between">
+                      <h5 className="font-black text-xs uppercase tracking-widest text-white/60">Lịch sử</h5>
+                      <button onClick={() => setMessages([{ role: 'assistant', content: 'Chào bạn! Tôi là trợ lý AI của Công Cụ Tính Lương. Tôi có thể giúp gì cho bạn hôm nay?', timestamp: new Date().toISOString() }])} className="p-1.5 hover:bg-white/10 rounded-lg transition-all text-white/40">
+                        <RotateCcw size={14} />
+                      </button>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-2 custom-scrollbar">
+                      {messages.filter(m => m.role === 'user').map((m, i) => (
+                        <button key={i} className="w-full text-left p-3 rounded-xl hover:bg-white/5 transition-all group">
+                          <p className="text-xs text-white/60 line-clamp-2 group-hover:text-white transition-colors">{m.content}</p>
+                          <p className="text-[8px] text-white/20 mt-1 uppercase tracking-widest font-bold">
+                            {m.timestamp ? format(parseISO(m.timestamp), 'HH:mm - dd/MM') : ''}
+                          </p>
+                        </button>
+                      ))}
+                      {messages.filter(m => m.role === 'user').length === 0 && (
+                        <div className="h-full flex flex-col items-center justify-center text-center p-6 opacity-20">
+                          <MessageSquare size={32} className="mb-2" />
+                          <p className="text-[10px] font-bold uppercase tracking-widest">Chưa có hội thoại</p>
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <div className="flex-1 flex flex-col h-full overflow-hidden">
+                {/* Chat Header */}
+                <div className="p-6 flex items-center justify-between glass-dark border-b border-white/10">
+                  <div className="flex items-center gap-4">
+                    <button 
+                      onClick={() => setIsChatSidebarOpen(!isChatSidebarOpen)}
+                      className={`p-2 rounded-xl transition-all ${isChatSidebarOpen ? 'bg-white/10 text-white' : 'text-white/40 hover:bg-white/10'}`}
+                    >
+                      <Clock size={20} />
+                    </button>
+                    <div className="w-12 h-12 rounded-2xl gradient-primary flex items-center justify-center shadow-lg">
+                      <Bot size={28} className="text-white" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm uppercase tracking-widest text-white">Trợ lý AI Thông Minh</h4>
+                      <div className="flex items-center gap-2">
+                        <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+                        <span className="text-[10px] font-bold text-white/40 uppercase tracking-widest">Đang trực tuyến</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button 
+                      onClick={() => setIsChatOpen(false)}
+                      className="p-2 hover:bg-white/10 rounded-xl transition-all text-white/60"
+                    >
+                      <X size={24} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Chat Messages */}
+                <div className="flex-1 overflow-y-auto p-6 space-y-8 custom-scrollbar bg-black/20">
+                  {messages.map((msg, idx) => (
+                    <div 
+                      key={idx} 
+                      className={`flex gap-4 ${msg.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}
+                    >
+                      <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-xl shadow-lg shrink-0 ${msg.role === 'user' ? 'gradient-accent' : 'glass border border-white/10'}`}>
+                        {msg.role === 'user' ? <User size={20} className="text-white" /> : <Bot size={20} className="text-white" />}
+                      </div>
+                      <div className={`max-w-[80%] space-y-1 ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                        <div className={`p-5 rounded-[28px] text-sm shadow-2xl leading-relaxed ${
+                          msg.role === 'user' 
+                            ? 'gradient-primary text-white rounded-tr-none' 
+                            : 'glass border border-white/10 text-white/90 rounded-tl-none'
+                        }`}>
+                          <div className="markdown-body prose prose-sm prose-invert max-w-none">
+                            <ReactMarkdown>{msg.content}</ReactMarkdown>
+                          </div>
+                        </div>
+                        {msg.timestamp && (
+                          <p className={`text-[9px] font-black uppercase tracking-widest text-white/20 px-2 ${msg.role === 'user' ? 'text-right' : 'text-left'}`}>
+                            {format(parseISO(msg.timestamp), 'HH:mm')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {isTyping && (
+                    <div className="flex gap-4">
+                      <div className="w-10 h-10 rounded-2xl glass border border-white/10 flex items-center justify-center text-xl">
+                        <Bot size={20} className="text-white/40" />
+                      </div>
+                      <div className="p-5 rounded-[28px] rounded-tl-none glass border border-white/10">
+                        <div className="flex gap-1.5">
+                          <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '0ms' }} />
+                          <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '150ms' }} />
+                          <div className="w-2 h-2 rounded-full bg-blue-400 animate-bounce" style={{ animationDelay: '300ms' }} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Chat Input Area */}
+                <div className="p-6 glass-dark border-t border-white/10">
+                  {uploadedFiles.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      {uploadedFiles.map((file, i) => (
+                        <div key={i} className="flex items-center gap-2 px-3 py-1.5 rounded-full glass border border-white/10 text-[10px] font-bold text-white/60">
+                          <span className="truncate max-w-[100px]">{file.name}</span>
+                          <button onClick={() => removeFile(i)} className="hover:text-red-400 transition-colors">
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  
+                  <div 
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={`relative flex flex-col glass-input rounded-[32px] border transition-all ${isDragging ? 'border-blue-500 bg-blue-500/10' : 'border-white/10 focus-within:border-purple-500/50'}`}
+                  >
+                    <div className="flex items-center p-2 pr-3">
+                      <label className="p-3 rounded-2xl hover:bg-white/10 text-white/40 cursor-pointer transition-all">
+                        <input type="file" multiple className="hidden" onChange={handleFileSelect} />
+                        <Send size={20} className="rotate-[-45deg]" />
+                      </label>
+                      <textarea 
+                        rows={1}
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendMessage();
+                          }
+                        }}
+                        placeholder="Hỏi tôi bất cứ điều gì... (Hỗ trợ Markdown)"
+                        className="flex-1 bg-transparent px-4 py-3 text-sm text-white outline-none placeholder:text-white/20 resize-none max-h-32 custom-scrollbar"
+                      />
+                      <button 
+                        onClick={handleSendMessage}
+                        disabled={!chatInput.trim() || isTyping}
+                        className="p-3.5 rounded-2xl gradient-primary text-white shadow-xl transition-all disabled:opacity-30 disabled:scale-100 active:scale-95 hover:scale-105"
+                      >
+                        <Send size={22} />
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between px-6 pb-3">
+                      <div className="flex gap-4">
+                        <span className="text-[9px] font-black uppercase tracking-widest text-white/20 flex items-center gap-1">
+                          <Info size={10} /> Markdown hỗ trợ
+                        </span>
+                        <span className="text-[9px] font-black uppercase tracking-widest text-white/20 flex items-center gap-1">
+                          <RotateCcw size={10} /> Kéo thả file
+                        </span>
+                      </div>
+                      <span className="text-[9px] font-black uppercase tracking-widest text-white/20">
+                        Shift + Enter để xuống dòng
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <motion.button
+          whileHover={{ scale: 1.1, rotate: 5 }}
+          whileTap={{ scale: 0.9 }}
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          className="w-16 h-16 rounded-[24px] shadow-2xl flex items-center justify-center text-white relative gradient-primary border border-white/20"
+        >
+          {isChatOpen ? <X size={32} /> : <MessageSquare size={32} />}
+          {!isChatOpen && (
+            <span className="absolute -top-1 -right-1 w-6 h-6 gradient-accent rounded-full border-2 border-[#1e1b4b] flex items-center justify-center text-[10px] font-black shadow-lg">
+              1
+            </span>
+          )}
+        </motion.button>
       </div>
 
       {/* Cumulative History Modal */}
